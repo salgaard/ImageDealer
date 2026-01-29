@@ -1,3 +1,4 @@
 <Solution>
   <Project Path="ImageDealer/ImageDealer.csproj" />
+  <Project Path="S3UrlServer/S3UrlServer.csproj" Id="7c1a5cc2-2ac9-4251-86a8-99c997d7ef29" />
 </Solution>
