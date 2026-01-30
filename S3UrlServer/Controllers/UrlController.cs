@@ -21,10 +21,9 @@ namespace S3UrlServer.Controllers
         public IActionResult GetUploadUrl([FromBody] UploadUrlRequest request)
         {
             if (string.IsNullOrWhiteSpace(request.CustomerId) ||
-                string.IsNullOrWhiteSpace(request.LineId) ||
-                string.IsNullOrWhiteSpace(request.ProgramId))
+                string.IsNullOrWhiteSpace(request.LineId))
             {
-                return BadRequest(new { Error = "CustomerId, LineId, and ProgramId are required" });
+                return BadRequest(new { Error = "Timespan, CustomerId and LineId are required" });
             }
 
             try
@@ -32,8 +31,7 @@ namespace S3UrlServer.Controllers
                 var presignedPost = _s3Service.CreateFolderUploadPost(
                     request.CustomerId,
                     request.LineId,
-                    request.ProgramId,
-                    TimeSpan.FromHours(1), // URL valid for 1 hour
+                    TimeSpan.FromHours(1),
                     50 * 1024 * 1024 // Max 50MB per file
                 );
 
@@ -41,8 +39,8 @@ namespace S3UrlServer.Controllers
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error generating upload URL for {CustomerId}/{LineId}/{ProgramId}",
-                    request.CustomerId, request.LineId, request.ProgramId);
+                _logger.LogError(ex, "Error generating upload URL for {CustomerId}/{LineId}",
+                    request.CustomerId, request.LineId);
                 return StatusCode(500, new { Error = "Failed to generate upload URL" });
             }
         }

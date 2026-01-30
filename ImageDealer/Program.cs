@@ -13,7 +13,6 @@ builder.Services.AddSingleton(sp => sp.GetRequiredService<Microsoft.Extensions.O
 builder.Services.AddSingleton<IImageCompressionService, ImageCompressionService>();
 builder.Services.AddHttpClient<IS3UploadService, S3UploadService>(client =>
 {
-    // Configure HttpClient timeout
     client.Timeout = TimeSpan.FromMinutes(5);
 });
 builder.Services.AddSingleton<IFileProcessorService, FileProcessorService>();

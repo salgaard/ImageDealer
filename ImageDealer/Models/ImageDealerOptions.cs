@@ -18,9 +18,8 @@ namespace ImageDealer.Models
         public int MaxRetryAttempts { get; set; } = 3;
 
         public string S3UrlServerEndpoint { get; set; } = "http://localhost:5277";
-        public string CustomerId { get; set; } = "default";
-        public string LineId { get; set; } = "default";
-        public string ProgramId { get; set; } = "default";
+        public string CustomerId { get; set; } = "1";
+        public string LineId { get; set; } = "1";
 
         public string NamedPipeName { get; set; } = "ImageDealerPipe";
     }

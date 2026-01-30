@@ -9,7 +9,6 @@ namespace S3UrlServer.Services
         S3PresignedPost CreateFolderUploadPost(
             string customerId,
             string lineId,
-            string programId,
             TimeSpan validFor,
             long maxFileSizeBytes);
     }
@@ -29,32 +28,20 @@ namespace S3UrlServer.Services
         public S3PresignedPost CreateFolderUploadPost(
             string customerId,
             string lineId,
-            string programId,
             TimeSpan validFor,
             long maxFileSizeBytes)
         {
-            var prefix = $"{customerId}/{lineId}/{programId}/";
+            var prefix = $"{customerId}/{lineId}/";
 
             var request = new CreatePresignedPostRequest
             {
                 BucketName = _bucketName,
-                KeyPrefix = prefix,
+                Key = prefix,
                 Expires = DateTime.UtcNow.Add(validFor)
             };
 
-            // Limit file size
-            request.Conditions.Add(
-                new PresignedPostCondition(
-                    PresignedPostConditionType.ContentLengthRange,
-                    0,
-                    maxFileSizeBytes));
-
-            // Restrict to images only - allow any image/* content type
-            request.Conditions.Add(
-                new PresignedPostCondition(
-                    PresignedPostConditionType.StartsWith,
-                    "$Content-Type",
-                    "image/"));
+            request.Conditions.Add(new ContentLengthRangeCondition(0, maxFileSizeBytes));
+            request.Conditions.Add(new StartsWithCondition("$Content-Type", "image/"));
 
             var response = _s3.CreatePresignedPost(request);
 
@@ -62,7 +49,7 @@ namespace S3UrlServer.Services
             {
                 Url = response.Url,
                 Fields = response.Fields,
-                ExpiresAtUtc = request.Expires
+                ExpiresAtUtc = request.Expires.Value
             };
         }
     }

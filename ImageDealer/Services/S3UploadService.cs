@@ -37,8 +37,7 @@ namespace ImageDealer.Services
                 var request = new
                 {
                     CustomerId = _options.CustomerId,
-                    LineId = _options.LineId,
-                    ProgramId = _options.ProgramId
+                    LineId = _options.LineId
                 };
 
                 var response = await _httpClient.PostAsJsonAsync(
@@ -106,7 +105,7 @@ namespace ImageDealer.Services
                 // Construct the S3 key with the actual filename
                 var keyPrefix = presignedPost.Fields.ContainsKey("key") 
                     ? presignedPost.Fields["key"] 
-                    : $"{_options.CustomerId}/{_options.LineId}/{_options.ProgramId}/";
+                    : $"{_options.CustomerId}/{_options.LineId}/";
                 
                 // Ensure key ends with / if it's a prefix
                 if (!keyPrefix.EndsWith("/"))
