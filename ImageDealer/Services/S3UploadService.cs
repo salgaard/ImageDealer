@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using ImageDealer.Models;
 
 namespace ImageDealer.Services
@@ -34,16 +35,25 @@ namespace ImageDealer.Services
 
             try
             {
+                // Create the payload
                 var request = new
                 {
                     CustomerId = _options.CustomerId,
                     LineId = _options.LineId
                 };
 
-                var response = await _httpClient.PostAsJsonAsync(
+                // Create JSON content with reflection enabled
+                var content = JsonContent.Create(request, options: new JsonSerializerOptions
+                {
+                    TypeInfoResolver = new DefaultJsonTypeInfoResolver() // enables reflection
+                });
+
+                // Post to the API
+                var response = await _httpClient.PostAsync(
                     $"{_options.S3UrlServerEndpoint}/api/url/get-upload-url",
-                    request,
-                    cancellationToken);
+                    content,
+                    cancellationToken
+                );
 
                 if (!response.IsSuccessStatusCode)
                 {
@@ -52,7 +62,7 @@ namespace ImageDealer.Services
                 }
 
                 var result = await response.Content.ReadFromJsonAsync<S3PresignedPost>(
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true },
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true, TypeInfoResolver = new DefaultJsonTypeInfoResolver() },
                     cancellationToken);
                 
                 if (result != null)
@@ -80,47 +90,36 @@ namespace ImageDealer.Services
                 return false;
             }
 
+            if (!File.Exists(filePath))
+            {
+                _logger.LogWarning("File not found for upload: {FilePath}", filePath);
+                return false;
+            }
+
             try
             {
-                if (!File.Exists(filePath))
-                {
-                    _logger.LogWarning("File not found for upload: {FilePath}", filePath);
-                    return false;
-                }
-
                 using var fileStream = File.OpenRead(filePath);
                 using var content = new MultipartFormDataContent();
 
-                // Add all fields from presigned POST first (order matters for some S3 implementations)
+                // Add all fields from presigned POST in the order returned
                 foreach (var field in presignedPost.Fields)
                 {
-                    // Skip "key" field - we'll add it with the actual filename
                     if (field.Key.Equals("key", StringComparison.OrdinalIgnoreCase))
                     {
-                        continue;
+                        // Replace ${filename} with actual file name
+                        var s3Key = field.Value.Replace("${filename}", fileName);
+                        content.Add(new StringContent(s3Key), field.Key);
                     }
-                    content.Add(new StringContent(field.Value), field.Key);
+                    else
+                    {
+                        // All other fields must be sent exactly as-is
+                        content.Add(new StringContent(field.Value), field.Key);
+                    }
                 }
 
-                // Construct the S3 key with the actual filename
-                var keyPrefix = presignedPost.Fields.ContainsKey("key") 
-                    ? presignedPost.Fields["key"] 
-                    : $"{_options.CustomerId}/{_options.LineId}/";
-                
-                // Ensure key ends with / if it's a prefix
-                if (!keyPrefix.EndsWith("/"))
-                {
-                    keyPrefix += "/";
-                }
-                var s3Key = keyPrefix + fileName;
-
-                // Add the key field with the actual filename
-                content.Add(new StringContent(s3Key), "key");
-
-                // Add the file content - field name must be "file" for presigned POST
+                // Add the file itself at the end
                 var fileContent = new StreamContent(fileStream);
                 fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/jpeg");
-                // Use "file" as the form field name for presigned POST uploads
                 content.Add(fileContent, "file", fileName);
 
                 var response = await _httpClient.PostAsync(presignedPost.Url, content, cancellationToken);
@@ -133,7 +132,7 @@ namespace ImageDealer.Services
                 else
                 {
                     var errorContent = await response.Content.ReadAsStringAsync(cancellationToken);
-                    _logger.LogError("Failed to upload {FileName}: {StatusCode} - {Error}", 
+                    _logger.LogError("Failed to upload {FileName}: {StatusCode} - {Error}",
                         fileName, response.StatusCode, errorContent);
                     return false;
                 }
@@ -144,6 +143,7 @@ namespace ImageDealer.Services
                 return false;
             }
         }
+
     }
 
     internal sealed class S3PresignedPost

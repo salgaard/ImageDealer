@@ -16,6 +16,8 @@ namespace ImageDealer.Models
         public int ProcessingIntervalMs { get; set; } = 1000;
         public int UploadRetryDelayMs { get; set; } = 5000;
         public int MaxRetryAttempts { get; set; } = 3;
+        public int FileStableSeconds { get; set; } = 2;
+        public int BatchSize { get; set; } = 20;
 
         public string S3UrlServerEndpoint { get; set; } = "http://localhost:5277";
         public string CustomerId { get; set; } = "1";

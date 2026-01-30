@@ -202,11 +202,10 @@ namespace ImageDealer.Services
                 // Set concurrency level - NetVips will use this many threads
                 // 0 = auto-detect based on CPU cores
                 NetVips.NetVips.Concurrency = 0;
-
                 // Optionally set cache limits (in MB)
-                // NetVips.NetVips.CacheSetMax(100); // Max 100MB cache
-                // NetVips.NetVips.CacheSetMaxMem(50 * 1024 * 1024); // Max 50MB memory cache
-
+                //Cache.Max = 100; // Max 100MB cache
+                //Cache.MaxMem = 50 * 1024 * 1024; // Max 50MB memory cache
+               
                 _initialized = true;
             }
         }

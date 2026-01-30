@@ -16,7 +16,7 @@ builder.Services.AddHttpClient<IS3UploadService, S3UploadService>(client =>
     client.Timeout = TimeSpan.FromMinutes(5);
 });
 builder.Services.AddSingleton<IFileProcessorService, FileProcessorService>();
-builder.Services.AddSingleton<INamedPipeService, NamedPipeService>();
+//builder.Services.AddSingleton<INamedPipeService, NamedPipeService>();
 
 // Register worker
 builder.Services.AddHostedService<Worker>();

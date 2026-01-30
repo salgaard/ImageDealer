@@ -1,187 +1,218 @@
 using ImageDealer.Models;
+using Microsoft.Extensions.Logging;
+using System.Collections.Concurrent;
 
-namespace ImageDealer.Services
+namespace ImageDealer.Services;
+
+public interface IFileProcessorService
 {
-    public interface IFileProcessorService
+    /// <summary>
+    /// Initialize all necessary folders (incoming, processing, compressed, failed)
+    /// </summary>
+    void InitializeFolders();
+
+    /// <summary>
+    /// Returns up to batchSize files that are ready to process (not locked / recently modified)
+    /// </summary>
+    /// <param name="batchSize">Maximum number of files to return</param>
+    IReadOnlyList<FileInfo> GetNextBatch(int batchSize);
+
+    /// <summary>
+    /// Processes a batch of files (compression + upload)
+    /// </summary>
+    /// <param name="batch">Files to process</param>
+    /// <param name="cancellationToken">Cancellation token</param>
+    Task ProcessBatchAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken);
+}
+
+public sealed class FileProcessorService : IFileProcessorService
+{
+    private readonly ImageDealerOptions _options;
+    private readonly IImageCompressionService _compressionService;
+    private readonly IS3UploadService _uploadService;
+    private readonly ILogger<FileProcessorService> _logger;
+    private readonly SemaphoreSlim _compressionSemaphore;
+    private readonly SemaphoreSlim _uploadSemaphore;
+
+    public FileProcessorService(
+        ImageDealerOptions options,
+        IImageCompressionService compressionService,
+        IS3UploadService uploadService,
+        ILogger<FileProcessorService> logger)
     {
-        Task ProcessFilesAsync(CancellationToken cancellationToken);
-        void InitializeFolders();
+        _options = options;
+        _compressionService = compressionService;
+        _uploadService = uploadService;
+        _logger = logger;
+
+        _compressionSemaphore = new SemaphoreSlim(options.MaxConcurrentCompressions);
+        _uploadSemaphore = new SemaphoreSlim(options.MaxConcurrentUploads);
     }
 
-    public sealed class FileProcessorService : IFileProcessorService
+    public void InitializeFolders()
     {
-        private readonly ImageDealerOptions _options;
-        private readonly IImageCompressionService _compressionService;
-        private readonly IS3UploadService _uploadService;
-        private readonly ILogger<FileProcessorService> _logger;
-        private readonly SemaphoreSlim _compressionSemaphore;
-        private readonly SemaphoreSlim _uploadSemaphore;
+        var basePath = _options.BasePath;
+        Directory.CreateDirectory(Path.Combine(basePath, _options.IncomingFolder));
+        Directory.CreateDirectory(Path.Combine(basePath, _options.ProcessingFolder));
+        Directory.CreateDirectory(Path.Combine(basePath, _options.CompressedFolder));
+        Directory.CreateDirectory(Path.Combine(basePath, _options.FailedFolder));
 
-        public FileProcessorService(
-            ImageDealerOptions options,
-            IImageCompressionService compressionService,
-            IS3UploadService uploadService,
-            ILogger<FileProcessorService> logger)
-        {
-            _options = options;
-            _compressionService = compressionService;
-            _uploadService = uploadService;
-            _logger = logger;
-            _compressionSemaphore = new SemaphoreSlim(options.MaxConcurrentCompressions);
-            _uploadSemaphore = new SemaphoreSlim(options.MaxConcurrentUploads);
-        }
+        _logger.LogInformation("Initialized folders at {BasePath}", basePath);
+    }
 
-        public void InitializeFolders()
-        {
-            var basePath = _options.BasePath;
-            Directory.CreateDirectory(Path.Combine(basePath, _options.IncomingFolder));
-            Directory.CreateDirectory(Path.Combine(basePath, _options.ProcessingFolder));
-            Directory.CreateDirectory(Path.Combine(basePath, _options.CompressedFolder));
-            Directory.CreateDirectory(Path.Combine(basePath, _options.FailedFolder));
-            _logger.LogInformation("Initialized folders at {BasePath}", basePath);
-        }
+    /// <summary>
+    /// Returns up to batchSize files that are ready (not locked / recently modified)
+    /// </summary>
+    public IReadOnlyList<FileInfo> GetNextBatch(int batchSize)
+    {
+        var incomingPath = Path.Combine(_options.BasePath, _options.IncomingFolder);
+        if (!Directory.Exists(incomingPath))
+            return Array.Empty<FileInfo>();
 
-        public async Task ProcessFilesAsync(CancellationToken cancellationToken)
-        {
-            var incomingPath = Path.Combine(_options.BasePath, _options.IncomingFolder);
-            var processingPath = Path.Combine(_options.BasePath, _options.ProcessingFolder);
-            var compressedPath = Path.Combine(_options.BasePath, _options.CompressedFolder);
-            var failedPath = Path.Combine(_options.BasePath, _options.FailedFolder);
+        var imageExtensions = new[] { ".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif" };
 
-            // Check if incoming folder exists
-            if (!Directory.Exists(incomingPath))
+        var files = new DirectoryInfo(incomingPath)
+            .GetFiles()
+            .Where(f =>
+                imageExtensions.Contains(f.Extension.ToLowerInvariant()) &&
+                IsFileReady(f))
+            .OrderBy(f => f.CreationTimeUtc)
+            .Take(batchSize)
+            .ToList();
+
+        return files;
+    }
+
+    private bool IsFileReady(FileInfo file)
+    {
+        // Only pick files that haven't changed in the last few seconds
+        var minAge = TimeSpan.FromSeconds(_options.FileStableSeconds);
+        return (DateTime.UtcNow - file.LastWriteTimeUtc) > minAge;
+    }
+
+    /// <summary>
+    /// Processes a batch of files in two stages: compression then upload
+    /// </summary>
+    public async Task ProcessBatchAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken)
+    {
+        var compressedFiles = new ConcurrentBag<(string FileName, string CompressedPath)>();
+
+        // Stage 1: Compress files in parallel
+        await Parallel.ForEachAsync(
+            batch,
+            new ParallelOptions { MaxDegreeOfParallelism = batch.Count, CancellationToken = cancellationToken },
+            async (fileInfo, ct) =>
             {
-                return;
-            }
+                var processingPath = Path.Combine(_options.BasePath, _options.ProcessingFolder);
+                var compressedPath = Path.Combine(_options.BasePath, _options.CompressedFolder);
+                var failedPath = Path.Combine(_options.BasePath, _options.FailedFolder);
 
-            // Get image files from incoming folder
-            var imageExtensions = new[] { ".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif" };
-            var files = Directory.GetFiles(incomingPath)
-                .Where(f => imageExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()))
-                .ToList();
+                var originalFileName = fileInfo.Name;
 
-            if (files.Count == 0)
-            {
-                return;
-            }
+                // Always output JPEG
+                var compressedFileName =
+                    Path.GetFileNameWithoutExtension(originalFileName) + ".jpg";
 
-            _logger.LogDebug("Found {Count} files to process", files.Count);
-
-            foreach (var filePath in files)
-            {
-                if (cancellationToken.IsCancellationRequested)
-                    break;
-
-                var fileName = Path.GetFileName(filePath);
-                var processingFilePath = Path.Combine(processingPath, fileName);
-                var compressedFilePath = Path.Combine(compressedPath, fileName);
-                var failedFilePath = Path.Combine(failedPath, fileName);
+                var processingFilePath = Path.Combine(processingPath, originalFileName);
+                var compressedFilePath = Path.Combine(compressedPath, compressedFileName);
+                var failedFilePath = Path.Combine(failedPath, originalFileName);
 
                 try
                 {
-                    // Atomically move to processing
-                    // Check if file still exists (might have been processed by another instance)
-                    if (!File.Exists(filePath))
-                    {
-                        _logger.LogDebug("File {FileName} no longer exists, skipping", fileName);
-                        continue;
-                    }
+                    if (!fileInfo.Exists) return;
 
-                    File.Move(filePath, processingFilePath, overwrite: true);
-                    _logger.LogDebug("Moved {FileName} to processing", fileName);
+                    File.Move(fileInfo.FullName, processingFilePath, overwrite: true);
+                    _logger.LogDebug("Moved {FileName} to processing", originalFileName);
 
-                    // Compress image
-                    await _compressionSemaphore.WaitAsync(cancellationToken);
+                    await _compressionSemaphore.WaitAsync(ct);
                     try
                     {
-                        var compressionSuccess = await _compressionService.CompressImageAsync(
+                        var success = await _compressionService.CompressImageAsync(
                             processingFilePath,
                             compressedFilePath,
                             _options.CompressionQuality,
-                            cancellationToken);
+                            ct);
 
-                        if (!compressionSuccess)
+                        if (!success)
                         {
                             File.Move(processingFilePath, failedFilePath, overwrite: true);
-                            _logger.LogWarning("Compression failed for {FileName}, moved to failed", fileName);
-                            continue;
+                            _logger.LogWarning("Compression failed for {FileName}, moved to failed", originalFileName);
+                            return;
                         }
 
-                        // Delete original from processing
                         File.Delete(processingFilePath);
+                        compressedFiles.Add((compressedFileName, compressedFilePath));
                     }
                     finally
                     {
                         _compressionSemaphore.Release();
                     }
-
-                    // Upload to S3
-                    await _uploadSemaphore.WaitAsync(cancellationToken);
-                    try
-                    {
-                        var uploadSuccess = false;
-                        var retryCount = 0;
-
-                        while (!uploadSuccess && retryCount < _options.MaxRetryAttempts)
-                        {
-                            uploadSuccess = await _uploadService.UploadImageAsync(
-                                compressedFilePath,
-                                fileName,
-                                cancellationToken);
-
-                            if (!uploadSuccess)
-                            {
-                                retryCount++;
-                                if (retryCount < _options.MaxRetryAttempts)
-                                {
-                                    _logger.LogWarning("Upload failed for {FileName}, retrying ({Retry}/{MaxRetries})",
-                                        fileName, retryCount, _options.MaxRetryAttempts);
-                                    await Task.Delay(_options.UploadRetryDelayMs, cancellationToken);
-                                }
-                            }
-                        }
-
-                        if (uploadSuccess)
-                        {
-                            // Delete compressed file after successful upload
-                            File.Delete(compressedFilePath);
-                            _logger.LogInformation("Successfully processed and uploaded {FileName}", fileName);
-                        }
-                        else
-                        {
-                            // Move to failed if upload fails after retries
-                            var failedCompressedPath = Path.Combine(failedPath, fileName);
-                            File.Move(compressedFilePath, failedCompressedPath, overwrite: true);
-                            _logger.LogError("Upload failed for {FileName} after {Retries} attempts, moved to failed",
-                                fileName, _options.MaxRetryAttempts);
-                        }
-                    }
-                    finally
-                    {
-                        _uploadSemaphore.Release();
-                    }
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Error processing {FileName}", fileName);
+                    _logger.LogError(ex, "Error compressing {FileName}", originalFileName);
                     try
                     {
-                        // Try to move to failed
                         if (File.Exists(processingFilePath))
-                        {
                             File.Move(processingFilePath, failedFilePath, overwrite: true);
-                        }
-                        else if (File.Exists(compressedFilePath))
+                    }
+                    catch { }
+                }
+            });
+
+        // Stage 2: Upload all compressed files in parallel
+        await Parallel.ForEachAsync(
+            compressedFiles,
+            new ParallelOptions { MaxDegreeOfParallelism = batch.Count, CancellationToken = cancellationToken },
+            async (tuple, ct) =>
+            {
+                var (fileName, compressedFilePath) = tuple;
+                var failedPath = Path.Combine(_options.BasePath, _options.FailedFolder);
+
+                await _uploadSemaphore.WaitAsync(ct);
+                try
+                {
+                    bool uploadSuccess = false;
+                    int retryCount = 0;
+
+                    while (!uploadSuccess && retryCount < _options.MaxRetryAttempts)
+                    {
+                        uploadSuccess = await _uploadService.UploadImageAsync(
+                            compressedFilePath,
+                            fileName,
+                            ct);
+
+                        if (!uploadSuccess)
                         {
-                            File.Move(compressedFilePath, failedFilePath, overwrite: true);
+                            retryCount++;
+                            if (retryCount < _options.MaxRetryAttempts)
+                            {
+                                _logger.LogWarning(
+                                    "Upload failed for {FileName}, retrying ({Retry}/{MaxRetries})",
+                                    fileName, retryCount, _options.MaxRetryAttempts);
+                                await Task.Delay(_options.UploadRetryDelayMs, ct);
+                            }
                         }
                     }
-                    catch (Exception moveEx)
+
+                    if (uploadSuccess)
                     {
-                        _logger.LogError(moveEx, "Failed to move {FileName} to failed folder", fileName);
+                        File.Delete(compressedFilePath);
+                        _logger.LogInformation("Successfully processed and uploaded {FileName}", fileName);
+                    }
+                    else
+                    {
+                        var failedCompressedPath = Path.Combine(failedPath, fileName);
+                        File.Move(compressedFilePath, failedCompressedPath, overwrite: true);
+                        _logger.LogError(
+                            "Upload failed for {FileName} after {Retries} attempts, moved to failed",
+                            fileName, _options.MaxRetryAttempts);
                     }
                 }
-            }
-        }
+                finally
+                {
+                    _uploadSemaphore.Release();
+                }
+            });
     }
 }

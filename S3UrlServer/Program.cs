@@ -1,13 +1,23 @@
-using Amazon.S3;
+﻿using Amazon.S3;
 using S3UrlServer.Services;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
-builder.Services.AddControllers();
+builder.Services.AddControllers()
+    .AddJsonOptions(opts =>
+    {
+        // Use reflection-based serialization for the whole app
+        opts.JsonSerializerOptions.TypeInfoResolver = new DefaultJsonTypeInfoResolver
+        {
+            Modifiers = { } // optional, no modifiers
+        };
+    });
 builder.Services.AddOpenApi();
 
-// Configure S3 client for rustfs/MinIO
+// Configure S3 client for RustFS / MinIO
 builder.Services.AddSingleton<IAmazonS3>(sp =>
 {
     var config = sp.GetRequiredService<IConfiguration>();
@@ -19,12 +29,35 @@ builder.Services.AddSingleton<IAmazonS3>(sp =>
     var s3Config = new AmazonS3Config
     {
         ServiceURL = endpoint,
-        ForcePathStyle = true, // Required for MinIO/rustfs
+        ForcePathStyle = true,
         UseHttp = useHttp
     };
 
-    return new AmazonS3Client(accessKey, secretKey, s3Config);
+    var client = new AmazonS3Client(accessKey, secretKey, s3Config);
+
+    // Ensure bucket exists
+    var bucketName = config["S3:BucketName"];
+    if (!string.IsNullOrWhiteSpace(bucketName))
+    {
+        try
+        {
+            // Attempt to get bucket location; throws if bucket doesn't exist
+            client.GetBucketLocationAsync(bucketName).GetAwaiter().GetResult();
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            // Bucket does not exist → create it
+            client.PutBucketAsync(bucketName).GetAwaiter().GetResult();
+        }
+    }
+
+    return client;
 });
+
+// Force invariant culture globally
+CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
+
 
 // Register S3 service
 builder.Services.AddSingleton<IS3Service, S3Service>();
