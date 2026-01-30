@@ -10,21 +10,24 @@ namespace ImageDealer
     {
         private readonly ILogger<Worker> _logger;
         private readonly IFileProcessorService _fileProcessor;
-        //private readonly INamedPipeService _namedPipeService;
         private readonly ImageDealerOptions _options;
         private readonly SemaphoreSlim _signal = new(0);
+        private readonly SemaphoreSlim _processingLock;
+        private readonly ProcessingController _processingController;
         private FileSystemWatcher? _watcher;
 
         public Worker(
             ILogger<Worker> logger,
             IFileProcessorService fileProcessor,
-            //INamedPipeService namedPipeService,
-            ImageDealerOptions options)
+            ImageDealerOptions options,
+            SemaphoreSlim processingLock,
+            ProcessingController processingController)
         {
             _logger = logger;
             _fileProcessor = fileProcessor;
-            //_namedPipeService = namedPipeService;
             _options = options;
+            _processingLock = processingLock;
+            _processingController = processingController;
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -37,9 +40,6 @@ namespace ImageDealer
             // Initial scan in case files already exist
             _signal.Release();
 
-            // Optionally, start named pipe service
-            //var pipeTask = Task.Run(() => _namedPipeService.StartAsync(stoppingToken), stoppingToken);
-
             while (!stoppingToken.IsCancellationRequested)
             {
                 // Wait for signal OR periodic safety wake-up
@@ -50,16 +50,38 @@ namespace ImageDealer
 
                 try
                 {
-                    // Process batches until folder is empty
-                    while (true)
+                    // Respect controller: only auto-process when enabled
+                    if (!_processingController.IsAutoEnabled)
                     {
-                        var batch = _fileProcessor.GetNextBatch(_options.BatchSize);
-                        if (!batch.Any()) break;
+                        // skip automatic processing while disabled
+                        continue;
+                    }
 
-                        await _fileProcessor.ProcessBatchAsync(batch, stoppingToken);
+                    // Try to acquire processing lock immediately; if unavailable, skip this cycle
+                    var acquired = await _processingLock.WaitAsync(0, stoppingToken).ConfigureAwait(false);
+                    if (!acquired)
+                    {
+                        // Another process (manual trigger) is running
+                        continue;
+                    }
 
-                        // small debounce to absorb burst events
-                        await Task.Delay(200, stoppingToken);
+                    try
+                    {
+                        // Process batches until folder is empty
+                        while (true)
+                        {
+                            var batch = _fileProcessor.GetNextBatch(_options.BatchSize);
+                            if (!batch.Any()) break;
+
+                            await _fileProcessor.ProcessBatchAsync(batch, stoppingToken);
+
+                            // small debounce to absorb burst events
+                            await Task.Delay(200, stoppingToken);
+                        }
+                    }
+                    finally
+                    {
+                        _processingLock.Release();
                     }
                 }
                 catch (OperationCanceledException)

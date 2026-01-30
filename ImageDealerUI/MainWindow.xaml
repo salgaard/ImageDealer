@@ -1,0 +1,45 @@
+﻿<Window x:Class="ImageDealerUI.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ImageDealer UI" Height="520" Width="900">
+    <Grid Margin="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Orientation="Horizontal" Grid.Row="0" Margin="0,0,0,8" HorizontalAlignment="Left" VerticalAlignment="Center" >
+            <Button x:Name="RefreshButton" Width="110" Height="28" Margin="0,0,8,0" Click="RefreshButton_Click">Refresh</Button>
+            <Button x:Name="StartAutoButton" Width="140" Height="28" Margin="0,0,8,0" Click="StartAutoButton_Click">Start Auto</Button>
+            <Button x:Name="StopAutoButton" Width="140" Height="28" Margin="0,0,8,0" Click="StopAutoButton_Click">Stop Auto</Button>
+            <TextBlock x:Name="StatusText" VerticalAlignment="Center" FontWeight="Bold" Margin="8,0,0,0"/>
+        </StackPanel>
+
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <GroupBox Header="Incoming" Grid.Row="0" Grid.Column="0" Margin="6">
+                <ListBox x:Name="IncomingList" />
+            </GroupBox>
+
+            <GroupBox Header="Processing" Grid.Row="0" Grid.Column="1" Margin="6">
+                <ListBox x:Name="ProcessingList" />
+            </GroupBox>
+
+            <GroupBox Header="Compressed" Grid.Row="1" Grid.Column="0" Margin="6">
+                <ListBox x:Name="CompressedList" />
+            </GroupBox>
+
+            <GroupBox Header="Failed" Grid.Row="1" Grid.Column="1" Margin="6">
+                <ListBox x:Name="FailedList" />
+            </GroupBox>
+        </Grid>
+    </Grid>
+</Window>

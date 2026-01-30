@@ -1,151 +1,231 @@
-//using System.IO.Pipes;
-//using System.Text.Json;
-//using ImageDealer.Models;
+using System.IO;
+using System.IO.Pipes;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Hosting;
+using ImageDealer.Models;
+using Microsoft.Extensions.Logging;
 
-//namespace ImageDealer.Services
-//{
-//    public interface INamedPipeService
-//    {
-//        Task StartAsync(CancellationToken cancellationToken);
-//    }
+namespace ImageDealer.Services
+{
+    // Named pipe server implemented as background service
+    public sealed class NamedPipeHostedService : BackgroundService
+    {                   
+        private readonly ImageDealerOptions _options;
+        private readonly IFileProcessorService _fileProcessor;
+        private readonly ILogger<NamedPipeHostedService> _logger;
+        private readonly SemaphoreSlim _processingLock;
+        private readonly ProcessingController _processingController;
 
-//    public sealed class NamedPipeService : INamedPipeService
-//    {
-//        private readonly ImageDealerOptions _options;
-//        private readonly IFileProcessorService _fileProcessor;
-//        private readonly ILogger<NamedPipeService> _logger;
+        public NamedPipeHostedService(
+            ImageDealerOptions options,
+            IFileProcessorService fileProcessor,
+            ILogger<NamedPipeHostedService> logger,
+            SemaphoreSlim processingLock,
+            ProcessingController processingController)
+        {
+            _options = options;
+            _fileProcessor = fileProcessor;
+            _logger = logger;
+            _processingLock = processingLock;
+            _processingController = processingController;
+        }
 
-//        public NamedPipeService(
-//            ImageDealerOptions options,
-//            IFileProcessorService fileProcessor,
-//            ILogger<NamedPipeService> logger)
-//        {
-//            _options = options;
-//            _fileProcessor = fileProcessor;
-//            _logger = logger;
-//        }
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            _logger.LogInformation("NamedPipeHostedService starting, pipe name: {Pipe}", _options.NamedPipeName);
 
-//        public async Task StartAsync(CancellationToken cancellationToken)
-//        {
-//            while (!cancellationToken.IsCancellationRequested)
-//            {
-//                try
-//                {
-//                    using var pipeServer = new NamedPipeServerStream(
-//                        _options.NamedPipeName,
-//                        PipeDirection.InOut,
-//                        NamedPipeServerStream.MaxAllowedServerInstances,
-//                        PipeTransmissionMode.Byte,
-//                        PipeOptions.Asynchronous);
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                try
+                {
+                    using var server = new NamedPipeServerStream(
+                        _options.NamedPipeName,
+                        PipeDirection.InOut,
+                        NamedPipeServerStream.MaxAllowedServerInstances,
+                        PipeTransmissionMode.Byte,
+                        PipeOptions.Asynchronous);
 
-//                    _logger.LogDebug("Waiting for client connection on pipe {PipeName}", _options.NamedPipeName);
-//                    await pipeServer.WaitForConnectionAsync(cancellationToken);
-//                    _logger.LogDebug("Client connected to pipe");
+                    _logger.LogDebug("Waiting for named pipe client...");
+                    await server.WaitForConnectionAsync(stoppingToken);
+                    _logger.LogDebug("Named pipe client connected");
 
-//                    await HandleClientAsync(pipeServer, cancellationToken);
-//                }
-//                catch (OperationCanceledException)
-//                {
-//                    break;
-//                }
-//                catch (Exception ex)
-//                {
-//                    _logger.LogError(ex, "Error in named pipe server");
-//                    await Task.Delay(1000, cancellationToken);
-//                }
-//            }
-//        }
+                    await HandleClientAsync(server, stoppingToken);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Named pipe server error");
+                    try { await Task.Delay(1000, stoppingToken); } catch { }
+                }
+            }
 
-//        private async Task HandleClientAsync(NamedPipeServerStream pipe, CancellationToken cancellationToken)
-//        {
-//            try
-//            {
-//                using var reader = new StreamReader(pipe);
-//                using var writer = new StreamWriter(pipe) { AutoFlush = true };
+            _logger.LogInformation("NamedPipeHostedService stopping");
+        }
 
-//                var command = await reader.ReadLineAsync();
-//                if (string.IsNullOrWhiteSpace(command))
-//                {
-//                    return;
-//                }
+        private async Task HandleClientAsync(Stream stream, CancellationToken cancellationToken)
+        {
+            try
+            {
+                using var reader = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
+                using var writer = new StreamWriter(stream, Encoding.UTF8, leaveOpen: true) { AutoFlush = true };
 
-//                var response = await ProcessCommandAsync(command, cancellationToken);
-//                await writer.WriteLineAsync(JsonSerializer.Serialize(response));
-//            }
-//            catch (Exception ex)
-//            {
-//                _logger.LogError(ex, "Error handling pipe client");
-//            }
-//        }
+                var commandLine = await reader.ReadLineAsync();
+                if (string.IsNullOrWhiteSpace(commandLine))
+                {
+                    return;
+                }
 
-//        private async Task<object> ProcessCommandAsync(string command, CancellationToken cancellationToken)
-//        {
-//            return command.ToLowerInvariant() switch
-//            {
-//                "status" => await GetStatusAsync(),
-//                "trigger-sync" => await TriggerSyncAsync(cancellationToken),
-//                "pause" => new { Success = false, Message = "Pause not implemented yet" },
-//                "resume" => new { Success = false, Message = "Resume not implemented yet" },
-//                _ => new { Success = false, Message = $"Unknown command: {command}" }
-//            };
-//        }
+                var responseJson = await ProcessCommandAsync(commandLine.Trim(), cancellationToken);
+                await writer.WriteLineAsync(responseJson);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error handling named pipe client");
+            }
+        }
 
-//        private Task<object> GetStatusAsync()
-//        {
-//            var basePath = _options.BasePath;
-//            var incomingPath = Path.Combine(basePath, _options.IncomingFolder);
-//            var processingPath = Path.Combine(basePath, _options.ProcessingFolder);
-//            var compressedPath = Path.Combine(basePath, _options.CompressedFolder);
-//            var failedPath = Path.Combine(basePath, _options.FailedFolder);
+        private async Task<string> ProcessCommandAsync(string command, CancellationToken cancellationToken)
+        {
+            switch (command.ToLowerInvariant())
+            {
+                case "status":
+                    return await GetStatusJsonAsync();
+                case "start-auto":
+                    _processingController.StartAuto();
+                    return BuildSimpleResultJson(true, "Automatic sync started");
+                case "stop-auto":
+                    _processingController.StopAuto();
+                    return BuildSimpleResultJson(true, "Automatic sync stopped");
+                case "trigger-sync":
+                    // kept for backward compatibility
+                    return await TriggerSyncJsonAsync(cancellationToken);
+                default:
+                    return BuildSimpleResultJson(false, $"Unknown command: {command}");
+            }
+        }
 
-//            var imageExtensions = new[] { ".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif" };
-//            var getFileCount = (string path) => Directory.Exists(path)
-//                ? Directory.GetFiles(path).Count(f => imageExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()))
-//                : 0;
+        private Task<string> GetStatusJsonAsync()
+        {
+            var basePath = _options.BasePath;
+            var incomingPath = Path.Combine(basePath, _options.IncomingFolder);
+            var processingPath = Path.Combine(basePath, _options.ProcessingFolder);
+            var compressedPath = Path.Combine(basePath, _options.CompressedFolder);
+            var failedPath = Path.Combine(basePath, _options.FailedFolder);
 
-//            var getFolderSize = (string path) => Directory.Exists(path)
-//                ? Directory.GetFiles(path).Sum(f => 
-//                {
-//                    try
-//                    {
-//                        return new FileInfo(f).Length;
-//                    }
-//                    catch
-//                    {
-//                        return 0L;
-//                    }
-//                })
-//                : 0;
+            string[] imageExtensions = new[] { ".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif" };
 
-//            var result = new
-//            {
-//                Status = "running",
-//                Folders = new
-//                {
-//                    Incoming = new { Count = getFileCount(incomingPath), SizeBytes = getFolderSize(incomingPath) },
-//                    Processing = new { Count = getFileCount(processingPath), SizeBytes = getFolderSize(processingPath) },
-//                    Compressed = new { Count = getFileCount(compressedPath), SizeBytes = getFolderSize(compressedPath) },
-//                    Failed = new { Count = getFileCount(failedPath), SizeBytes = getFolderSize(failedPath) }
-//                },
-//                TotalSizeBytes = getFolderSize(incomingPath) + getFolderSize(processingPath) +
-//                                 getFolderSize(compressedPath) + getFolderSize(failedPath)
-//            };
+            string[] GetFiles(string path)
+            {
+                if (!Directory.Exists(path)) return Array.Empty<string>();
+                try
+                {
+                    return Directory.GetFiles(path)
+                        .Where(f => imageExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()))
+                        .Select(Path.GetFileName)
+                        .OrderBy(n => n)
+                        .ToArray();
+                }
+                catch
+                {
+                    return Array.Empty<string>();
+                }
+            }
 
-//            return Task.FromResult<object>(result);
-//        }
+            var incomingFiles = GetFiles(incomingPath);
+            var processingFiles = GetFiles(processingPath);
+            var compressedFiles = GetFiles(compressedPath);
+            var failedFiles = GetFiles(failedPath);
 
-//        private async Task<object> TriggerSyncAsync(CancellationToken cancellationToken)
-//        {
-//            try
-//            {
-//                await _fileProcessor.ProcessFilesAsync(cancellationToken);
-//                return new { Success = true, Message = "Sync triggered" };
-//            }
-//            catch (Exception ex)
-//            {
-//                _logger.LogError(ex, "Error triggering sync");
-//                return new { Success = false, Message = ex.Message };
-//            }
-//        }
-//    }
-//}
+            // Build JSON via Utf8JsonWriter to avoid reflection-based System.Text.Json serialization
+            using var ms = new MemoryStream();
+            using (var jsonWriter = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = false }))
+            {
+                jsonWriter.WriteStartObject();
+                jsonWriter.WriteString("Status", "running");
+                jsonWriter.WriteBoolean("AutoEnabled", _processingController.IsAutoEnabled);
+
+                jsonWriter.WritePropertyName("Folders");
+                jsonWriter.WriteStartObject();
+
+                void WriteFolder(string name, string[] files)
+                {
+                    jsonWriter.WritePropertyName(name);
+                    jsonWriter.WriteStartObject();
+                    jsonWriter.WritePropertyName("Files");
+                    jsonWriter.WriteStartArray();
+                    foreach (var f in files)
+                        jsonWriter.WriteStringValue(f);
+                    jsonWriter.WriteEndArray();
+                    jsonWriter.WriteEndObject();
+                }
+
+                WriteFolder("Incoming", incomingFiles);
+                WriteFolder("Processing", processingFiles);
+                WriteFolder("Compressed", compressedFiles);
+                WriteFolder("Failed", failedFiles);
+
+                jsonWriter.WriteEndObject(); // Folders
+                jsonWriter.WriteEndObject(); // root
+                jsonWriter.Flush();
+            }
+
+            return Task.FromResult(Encoding.UTF8.GetString(ms.ToArray()));
+        }
+
+        private async Task<string> TriggerSyncJsonAsync(CancellationToken cancellationToken)
+        {
+            // Try to acquire processing lock. If busy, return busy response.
+            var acquired = await _processingLock.WaitAsync(0, cancellationToken).ConfigureAwait(false);
+            if (!acquired)
+            {
+                return BuildSimpleResultJson(false, "Worker is currently busy");
+            }
+
+            try
+            {
+                // Process batches until empty
+                while (!cancellationToken.IsCancellationRequested)
+                {
+                    var batch = _fileProcessor.GetNextBatch(_options.BatchSize);
+                    if (batch == null || !batch.Any()) break;
+
+                    await _fileProcessor.ProcessBatchAsync(batch, cancellationToken).ConfigureAwait(false);
+                }
+
+                return BuildSimpleResultJson(true, "Sync completed (manual)");
+            }
+            catch (OperationCanceledException)
+            {
+                return BuildSimpleResultJson(false, "Operation canceled");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error during manual trigger-sync");
+                return BuildSimpleResultJson(false, ex.Message);
+            }
+            finally
+            {
+                _processingLock.Release();
+            }
+        }
+
+        private static string BuildSimpleResultJson(bool success, string message)
+        {
+            using var ms = new MemoryStream();
+            using (var jsonWriter = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = false }))
+            {
+                jsonWriter.WriteStartObject();
+                jsonWriter.WriteBoolean("Success", success);
+                jsonWriter.WriteString("Message", message ?? string.Empty);
+                jsonWriter.WriteEndObject();
+                jsonWriter.Flush();
+            }
+
+            return Encoding.UTF8.GetString(ms.ToArray());
+        }
+    }
+}
