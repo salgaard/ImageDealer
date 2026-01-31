@@ -6,6 +6,7 @@ using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using ImageDealerUI.Helpers;
 
 namespace ImageDealerUI.Services
 {

@@ -4,7 +4,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace ImageDealerUI.Services
+namespace ImageDealer.Helpers
 {
     public class StreamString
     {

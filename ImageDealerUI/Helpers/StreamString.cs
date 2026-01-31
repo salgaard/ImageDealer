@@ -4,9 +4,9 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace ImageDealer.Services.BackgroundServices
+namespace ImageDealerUI.Helpers
 {
-    internal class StreamString
+    public class StreamString
     {
         private readonly Stream _stream;
         private readonly Encoding _encoding = Encoding.Unicode;
