@@ -1,10 +1,11 @@
-﻿using System;
-using System.Windows;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Hosting;
+﻿using ImageDealerUI.Logging;
 using ImageDealerUI.Services;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using System;
+using System.Windows;
 
 namespace ImageDealerUI
 {
@@ -30,6 +31,13 @@ namespace ImageDealerUI
                     lb.SetMinimumLevel(LogLevel.Debug);
                     lb.AddConsole();
                     lb.AddDebug();
+
+                    lb.AddProvider(
+                        new FileLoggerProvider(
+                            "logs/wpf.log",
+                            LogLevel.Information
+                        )
+                    );
                 })
                 .ConfigureServices((context, services) =>
                 {
@@ -71,4 +79,4 @@ namespace ImageDealerUI
             base.OnExit(e);
         }
     }
-}}
+}

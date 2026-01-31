@@ -3,8 +3,11 @@ using System;
 using ImageDealer.Models;
 using ImageDealer.Services;
 using ImageDealer.Services.BackgroundServices;
+using ImageDealer.Logging;
 
 var builder = Host.CreateApplicationBuilder(args);
+
+builder.Services.AddSingleton(new FileLogger("logs/performance_test.log"));
 
 builder.Services.Configure<ImageDealerOptions>(
     builder.Configuration.GetSection(ImageDealerOptions.SectionName));

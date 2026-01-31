@@ -1,4 +1,6 @@
+using ImageDealer.Logging;
 using NetVips;
+using System.Diagnostics;
 
 namespace ImageDealer.Services
 {
@@ -19,10 +21,13 @@ namespace ImageDealer.Services
     {
         private readonly ILogger<ImageCompressionService> _logger;
         private bool _disposed;
+        private readonly FileLogger _performanceLogger;
 
-        public ImageCompressionService(ILogger<ImageCompressionService> logger)
+
+        public ImageCompressionService(ILogger<ImageCompressionService> logger, FileLogger perfLogger)
         {
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _performanceLogger = perfLogger;
 
             ModuleInitializer.VipsInitialize();
         }
@@ -50,6 +55,7 @@ namespace ImageDealer.Services
             double[] transparencyBackground,
             CancellationToken cancellationToken)
         {
+
             if (string.IsNullOrWhiteSpace(sourcePath))
                 throw new ArgumentException("Source path cannot be null or empty.", nameof(sourcePath));
 
@@ -69,6 +75,8 @@ namespace ImageDealer.Services
             {
                 try
                 {
+                    var sw = Stopwatch.StartNew();
+
                     cancellationToken.ThrowIfCancellationRequested();
 
                     var clampedQuality = Math.Clamp(quality, 1, 100);
@@ -101,6 +109,7 @@ namespace ImageDealer.Services
 
                         bool subsampleOn = subsampling == JpegSubsample.Standard;
 
+                        var onlyCompressionSW = Stopwatch.StartNew();
                         processedImage.Jpegsave(destinationPath,
 
                             q: clampedQuality,
@@ -110,7 +119,9 @@ namespace ImageDealer.Services
                             keep: Enums.ForeignKeep.None,
                             interlace: false
                         );
-
+                        onlyCompressionSW.Stop();
+                        _performanceLogger.Log(
+                            $"Only Compression took {sw.ElapsedMilliseconds} ms for file {Path.GetFileName(sourcePath)}");
                         var fileInfo = new FileInfo(destinationPath);
 
                         _logger.LogDebug(
@@ -123,6 +134,11 @@ namespace ImageDealer.Services
                     }
                     finally
                     {
+                        sw.Stop();
+
+                        _performanceLogger.Log(
+                            $"CompressImageAsync took {sw.ElapsedMilliseconds} ms for file {Path.GetFileName(sourcePath)}");
+
                         if (needsDisposal && processedImage != null)
                         {
                             processedImage.Dispose();

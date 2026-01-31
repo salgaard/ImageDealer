@@ -1,6 +1,8 @@
+using ImageDealer.Logging;
 using ImageDealer.Models;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 
 namespace ImageDealer.Services;
 
@@ -19,12 +21,14 @@ public sealed class FileProcessorService : IFileProcessorService
     private readonly ILogger<FileProcessorService> _logger;
     private readonly SemaphoreSlim _compressionSemaphore;
     private readonly SemaphoreSlim _uploadSemaphore;
+    private readonly FileLogger _performanceLogger;
 
     public FileProcessorService(
         ImageDealerOptions options,
         IImageCompressionService compressionService,
         IS3UploadService uploadService,
-        ILogger<FileProcessorService> logger)
+        ILogger<FileProcessorService> logger,
+        FileLogger performanceLogger)
     {
         _options = options;
         _compressionService = compressionService;
@@ -33,6 +37,7 @@ public sealed class FileProcessorService : IFileProcessorService
 
         _compressionSemaphore = new SemaphoreSlim(options.MaxConcurrentCompressions);
         _uploadSemaphore = new SemaphoreSlim(options.MaxConcurrentUploads);
+        _performanceLogger = performanceLogger;
     }
 
     public void InitializeFolders()
@@ -74,6 +79,8 @@ public sealed class FileProcessorService : IFileProcessorService
 
     public async Task ProcessBatchAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken)
     {
+        var sw = Stopwatch.StartNew();
+
         var compressedFiles = new ConcurrentBag<(string FileName, string CompressedPath)>();
 
         await Parallel.ForEachAsync(
@@ -136,6 +143,10 @@ public sealed class FileProcessorService : IFileProcessorService
                     catch { }
                 }
             });
+
+        sw.Stop();
+
+        _performanceLogger.Log($"Compressed batch of {batch.Count} files in {sw.ElapsedMilliseconds} ms");
 
         await Parallel.ForEachAsync(
             compressedFiles,
