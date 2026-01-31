@@ -2,12 +2,8 @@ using System.Threading;
 
 namespace ImageDealer.Services
 {
-    /// <summary>
-    /// Simple controller shared via DI to enable/disable automatic processing.
-    /// </summary>
     public sealed class ProcessingController
     {
-        // volatile for simple thread-safety
         private volatile int _autoEnabled = 1;
 
         public bool IsAutoEnabled => _autoEnabled != 0;

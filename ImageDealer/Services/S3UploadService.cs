@@ -1,6 +1,4 @@
 using System.Net.Http.Json;
-using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 using ImageDealer.Models;
 
 namespace ImageDealer.Services
@@ -27,7 +25,6 @@ namespace ImageDealer.Services
 
         private async Task<S3PresignedPost?> GetPresignedPostAsync(CancellationToken cancellationToken)
         {
-            // Return cached if still valid (with 5 minute buffer)
             if (_cachedPresignedPost != null && DateTime.UtcNow < _presignedPostExpiresAt.AddMinutes(-5))
             {
                 return _cachedPresignedPost;
@@ -35,20 +32,14 @@ namespace ImageDealer.Services
 
             try
             {
-                // Create the payload
                 var request = new
                 {
                     CustomerId = _options.CustomerId,
                     LineId = _options.LineId
                 };
 
-                // Create JSON content with reflection enabled
-                var content = JsonContent.Create(request, options: new JsonSerializerOptions
-                {
-                    TypeInfoResolver = new DefaultJsonTypeInfoResolver() // enables reflection
-                });
+                var content = JsonContent.Create(request, options: JsonSerializationOptions.Default);
 
-                // Post to the API
                 var response = await _httpClient.PostAsync(
                     $"{_options.S3UrlServerEndpoint}/api/url/get-upload-url",
                     content,
@@ -62,7 +53,7 @@ namespace ImageDealer.Services
                 }
 
                 var result = await response.Content.ReadFromJsonAsync<S3PresignedPost>(
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true, TypeInfoResolver = new DefaultJsonTypeInfoResolver() },
+                    JsonSerializationOptions.Default,
                     cancellationToken);
                 
                 if (result != null)
@@ -101,23 +92,19 @@ namespace ImageDealer.Services
                 using var fileStream = File.OpenRead(filePath);
                 using var content = new MultipartFormDataContent();
 
-                // Add all fields from presigned POST in the order returned
                 foreach (var field in presignedPost.Fields)
                 {
                     if (field.Key.Equals("key", StringComparison.OrdinalIgnoreCase))
                     {
-                        // Replace ${filename} with actual file name
                         var s3Key = field.Value.Replace("${filename}", fileName);
                         content.Add(new StringContent(s3Key), field.Key);
                     }
                     else
                     {
-                        // All other fields must be sent exactly as-is
                         content.Add(new StringContent(field.Value), field.Key);
                     }
                 }
 
-                // Add the file itself at the end
                 var fileContent = new StreamContent(fileStream);
                 fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/jpeg");
                 content.Add(fileContent, "file", fileName);

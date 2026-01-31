@@ -11,14 +11,7 @@ namespace ImageDealer.Services
 
     public enum JpegSubsample
     {
-        /// <summary>
-        /// 4:4:4 - No subsampling, best quality for graphics/screenshots (larger files)
-        /// </summary>
         None,
-
-        /// <summary>
-        /// 4:2:0 - Standard subsampling, good for photos (smaller files)
-        /// </summary>
         Standard
     }
 
@@ -31,14 +24,11 @@ namespace ImageDealer.Services
         {
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
-            // Initialize NetVips - only needs to be done once
-            // NetVips handles multi-threading automatically
             ModuleInitializer.VipsInitialize();
         }
 
         public Task<bool> CompressImageAsync(string sourcePath, string destinationPath, int quality, CancellationToken cancellationToken)
         {
-            // Default to no subsampling (4:4:4) for PNG (typically graphics/screenshots)
             return CompressImageAsync(sourcePath, destinationPath, quality, JpegSubsample.None, cancellationToken);
         }
 
@@ -49,7 +39,6 @@ namespace ImageDealer.Services
             JpegSubsample subsampling,
             CancellationToken cancellationToken)
         {
-            // Default to white background for transparency [R, G, B]
             return CompressImageAsync(sourcePath, destinationPath, quality, subsampling, new double[] { 255, 255, 255 }, cancellationToken);
         }
 
@@ -61,7 +50,6 @@ namespace ImageDealer.Services
             double[] transparencyBackground,
             CancellationToken cancellationToken)
         {
-            // Input validation
             if (string.IsNullOrWhiteSpace(sourcePath))
                 throw new ArgumentException("Source path cannot be null or empty.", nameof(sourcePath));
 
@@ -71,7 +59,6 @@ namespace ImageDealer.Services
             if (!File.Exists(sourcePath))
                 throw new FileNotFoundException("Source image file not found.", sourcePath);
 
-            // Ensure destination directory exists
             var destinationDir = Path.GetDirectoryName(destinationPath);
             if (!string.IsNullOrEmpty(destinationDir) && !Directory.Exists(destinationDir))
             {
@@ -84,10 +71,8 @@ namespace ImageDealer.Services
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    // Clamp quality to valid range (1-100)
                     var clampedQuality = Math.Clamp(quality, 1, 100);
 
-                    // Load image using NetVips (supports PNG, JPEG, WebP, TIFF, etc.)
                     using var image = Image.NewFromFile(sourcePath, access: Enums.Access.Sequential);
 
                     cancellationToken.ThrowIfCancellationRequested();
@@ -97,18 +82,14 @@ namespace ImageDealer.Services
 
                     try
                     {
-                        // Check if image has alpha channel
                         bool hasAlpha = image.HasAlpha();
 
                         _logger.LogDebug(
                             "Processing image: {Source} ({Width}x{Height}, Bands: {Bands}, HasAlpha: {HasAlpha})",
                             sourcePath, image.Width, image.Height, image.Bands, hasAlpha);
 
-                        // Handle transparency by flattening onto background color
                         if (hasAlpha)
                         {
-                            // Flatten removes alpha channel by compositing onto background color
-                            // background expects [R, G, B] values (0-255)
                             processedImage = image.Flatten(background: transparencyBackground);
                             needsDisposal = true;
 
@@ -118,19 +99,16 @@ namespace ImageDealer.Services
 
                         cancellationToken.ThrowIfCancellationRequested();
 
-                        // Map our enum to NetVips subsample setting
-                        // NetVips uses "on" for 4:2:0 and "off" for 4:4:4
                         bool subsampleOn = subsampling == JpegSubsample.Standard;
 
-                        // Save as JPEG with specified quality and subsampling
                         processedImage.Jpegsave(destinationPath,
 
-                            q: clampedQuality,                   // Quality 1-100
-                            subsampleMode: subsampleOn           // 4:2:0 or 4:4:4
+                            q: clampedQuality,
+                            subsampleMode: subsampleOn
                                 ? Enums.ForeignSubsample.On : Enums.ForeignSubsample.Off,
-                            optimizeCoding: true,                // Optimize Huffman tables (minimal speed cost)
-                            keep: Enums.ForeignKeep.None,        // Remove metadata (smaller files)
-                            interlace: false                     // No progressive JPEG (faster decode)
+                            optimizeCoding: true,
+                            keep: Enums.ForeignKeep.None,
+                            interlace: false
                         );
 
                         var fileInfo = new FileInfo(destinationPath);
@@ -145,7 +123,6 @@ namespace ImageDealer.Services
                     }
                     finally
                     {
-                        // Dispose processed image if we created a new one (after flatten)
                         if (needsDisposal && processedImage != null)
                         {
                             processedImage.Dispose();
@@ -175,15 +152,10 @@ namespace ImageDealer.Services
             if (_disposed)
                 return;
 
-            // NetVips cleanup happens automatically
-            // No explicit cleanup needed for the service itself
             _disposed = true;
         }
     }
 
-    /// <summary>
-    /// Module initializer for NetVips - ensures vips is initialized before first use
-    /// </summary>
     internal static class ModuleInitializer
     {
         private static bool _initialized = false;
@@ -199,12 +171,7 @@ namespace ImageDealer.Services
                 if (_initialized)
                     return;
 
-                // Set concurrency level - NetVips will use this many threads
-                // 0 = auto-detect based on CPU cores
                 NetVips.NetVips.Concurrency = 0;
-                // Optionally set cache limits (in MB)
-                //Cache.Max = 100; // Max 100MB cache
-                //Cache.MaxMem = 50 * 1024 * 1024; // Max 50MB memory cache
                
                 _initialized = true;
             }

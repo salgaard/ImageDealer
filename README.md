@@ -1,207 +1,130 @@
-# ImageDealer Solution
+# ImageDealer
 
-This solution contains two projects:
+ImageDealer is a small image-processing worker (background service) and a companion UI (tray/WPF) app that communicate over a local named pipe. The worker monitors folders, compresses images, and uploads them to S3. The UI shows status and can request manual or automatic sync.
 
-1. **ImageDealer** - A Windows Worker Service that monitors a folder, compresses images, and uploads them to S3
-2. **S3UrlServer** - A .NET Core Web API that generates S3 presigned POST URLs for folder-level uploads
+This README explains the solution layout, how the IPC works (named pipes), configuration, how to run for development, and required changes / recommendations for production deployments.
 
-## Prerequisites
+---
 
-- .NET 10.0 SDK
-- rustfs S3 Docker container (or MinIO) running locally
-- Windows OS (for ImageDealer Worker Service)
+## Repository layout
 
-## Setup
+- `ImageDealer/` — Worker service project (background service). Key files:
+  - `Program.cs` — worker host startup and registration of background services.
+  - `Services/BackgroundServices/NamedPipeBackgroundService.cs` — named pipe server implementation.
+  - `Models/ImageDealerOptions.cs` — configuration model (including named pipe name and optional auth token).
 
-### 1. Start rustfs S3 Docker Container
+- `ImageDealerUI/` — WPF UI project (tray/window app). Key files:
+  - `App.xaml.cs` — UI host startup using `Host.CreateDefaultBuilder`, DI and hosted services.
+  - `MainWindow.xaml(.cs)` — UI and control handlers.
+  - `Services/NamedPipeClientService.cs` — named pipe client, implemented as a hosted `BackgroundService` and exposed via `INamedPipeClient`.
+  - `appsettings.json` — UI configuration (pipe name, timeouts, optional token).
 
-```bash
-docker run -p 9000:9000 -p 9001:9001 \
-  -e "MINIO_ROOT_USER=minioadmin" \
-  -e "MINIO_ROOT_PASSWORD=minioadmin" \
-  minio/minio server /data --console-address ":9001"
-```
+- `S3UrlServer/` — Optional local Web API used to generate S3 presigned POST URLs for uploads. Useful in development when running a local S3-compatible server (MinIO).
+  - `Program.cs` / `Controllers` — simple API to provide presigned upload URLs consumed by the worker.
 
-Or if using rustfs:
-```bash
-# Adjust based on your rustfs S3 setup
-```
+---
 
-### 2. Create S3 Bucket
+## Architecture and IPC protocol
 
-Create a bucket named "images" (or update the configuration):
+- IPC mechanism: Windows Named Pipes using `NamedPipeServerStream` (server) and `NamedPipeClientStream` (client).
+- Transmission mode: `PipeTransmissionMode.Message` to preserve message boundaries.
+- Connection model: single long-lived client connection used to send multiple newline-framed JSON commands. The server processes commands in a loop and replies with a newline-delimited JSON response.
+- Handshake: client sends a JSON "Hello" object with `Version` and optional `Token`. Server validates token (if configured) and replies with a `Welcome` JSON. This helps detect mismatched versions and supports a simple application-layer auth token.
+- Message format: simple JSON strings (UTF-8) sent as lines. Example command: `"status"` or JSON envelope (if extended later).
 
-```bash
-# Using MinIO client or AWS CLI configured for local endpoint
-aws --endpoint-url http://localhost:9000 s3 mb s3://images
-```
+Files implementing the protocol:
+- Server: `ImageDealer/Services/BackgroundServices/NamedPipeBackgroundService.cs`
+- Client: `ImageDealerUI/Services/NamedPipeClientService.cs`
 
-### 3. Configure S3UrlServer
+---
 
-Update `S3UrlServer/appsettings.json` or `appsettings.Development.json`:
+## Development: run locally
 
-```json
-{
-  "S3": {
-    "Endpoint": "http://localhost:9000",
-    "AccessKey": "minioadmin",
-    "SecretKey": "minioadmin",
-    "BucketName": "images"
-  }
-}
-```
-
-### 4. Configure ImageDealer
-
-Update `ImageDealer/appsettings.json`:
-
-```json
-{
-  "ImageDealer": {
-    "BasePath": "C:\\Images",
-    "S3UrlServerEndpoint": "http://localhost:5277",
-    "CustomerId": "your-customer-id",
-    "LineId": "your-line-id",
-    "ProgramId": "your-program-id"
-  }
-}
-```
-
-Create the folder structure:
-```
-C:\Images\
- ├─ incoming\      // Place images here for processing
- ├─ processing\    // Auto-created
- ├─ compressed\    // Auto-created
- └─ failed\        // Auto-created
-```
-
-## Running
-
-### S3UrlServer
+1. Build solution in Visual Studio or using `dotnet build` (target .NET 10).
+2. (Optional) Start `S3UrlServer` if you plan to run a local S3-compatible server (MinIO) for development. From the `S3UrlServer` folder run:
 
 ```bash
 cd S3UrlServer
 dotnet run
 ```
 
-The API will be available at `http://localhost:5277`
+3. Start the worker (ImageDealer) project. For quick dev run, start it from the IDE. The worker starts the `NamedPipeBackgroundService` and listens for connections.
+4. Start the UI project (ImageDealerUI). It uses `Host.CreateDefaultBuilder` and registers `NamedPipeClientService` as a hosted service; the client attempts handshake and connects to the worker.
 
-### ImageDealer
+The default pipe name is `ImageDealerPipe` (`ImageDealerOptions.NamedPipeName`).
 
-```bash
-cd ImageDealer
-dotnet run
-```
+---
 
-Or install as a Windows Service:
-```bash
-# Publish the service
-dotnet publish -c Release
+## Configuration
 
-# Install using sc.exe or a service installer
-```
+Shared settings (worker) are in `ImageDealer/Models/ImageDealerOptions.cs`.
+UI settings are in `ImageDealerUI/appsettings.json`.
 
-## API Usage
+Important keys (section `ImageDealer`):
 
-### Get Presigned Upload URL
+- `NamedPipeName` (string) — the pipe name used by both worker and UI. Default: `ImageDealerPipe`.
+- `ConnectTimeoutMs` (int) — connection/read timeout (client).
+- `MaxAttempts` (int) — client retry attempts (where applicable).
+- `NamedPipeAuthToken` (string?) — optional shared token for app-layer authentication.
+- `AllowedPipeUserSids` (string[]?) — optional list of SIDs or group names the server should grant access to (see production notes).
 
-```http
-POST http://localhost:5277/api/url/get-upload-url
-Content-Type: application/json
+Edit `ImageDealerUI/appsettings.json` to change client-side values. For the worker, configure `ImageDealerOptions` (for production you will likely provide a configuration file or registry settings used by the service host).
 
-{
-  "customerId": "customer1",
-  "lineId": "line1",
-  "programId": "program1"
-}
-```
+---
 
-Response:
-```json
-{
-  "url": "http://localhost:9000/images",
-  "fields": {
-    "key": "customer1/line1/program1/",
-    "policy": "...",
-    "x-amz-algorithm": "...",
-    "x-amz-credential": "...",
-    "x-amz-date": "...",
-    "x-amz-signature": "..."
-  },
-  "expiresAtUtc": "2026-01-29T12:00:00Z"
-}
-```
+## Security and production requirements (must-read)
 
-## Named Pipe Communication
+The following items are required or strongly recommended before deploying the worker as a native Windows service and the UI as a native interactive app:
 
-ImageDealer exposes a Named Pipe (`ImageDealerPipe`) for UI communication.
+1. Pipe ACLs (required if the service runs under a different account):
+   - Services commonly run under `LocalSystem` or a service account. Default named-pipe ACLs may prevent interactive users from connecting.
+   - The server now applies explicit `PipeSecurity` by default granting `BUILTIN\\Users` ReadWrite and `BUILTIN\\Administrators` FullControl. For production, restrict ACLs to the minimal needed principals (specific SIDs or groups).
+   - Configure allowed principals via `ImageDealerOptions.AllowedPipeUserSids` or ensure installer configures ACLs during installation.
 
-### Commands
+2. Application-level auth (recommended):
+   - You can set `NamedPipeAuthToken` on both worker and UI to a shared secret. The client will send it in the HELLO handshake and the server will validate it.
+   - This is not a substitute for OS-level ACLs but adds an additional protection in case ACLs are misconfigured.
 
-- `status` - Get current status and folder statistics
-- `trigger-sync` - Manually trigger file processing
+3. Service account and session considerations:
+   - If you run the worker as a Windows Service in session 0, the UI runs in interactive sessions. Ensure the pipe is created with ACLs that allow cross-session access.
+   - Evaluate whether to run the worker under a specific service account (least privilege) and grant the UI user rights accordingly.
 
-### Example Client Code
+4. Installer and privilege management (required):
+   - Provide an installer (MSI / setup) that registers the worker as a Windows service, sets service account, and configures named-pipe ACLs (if needed).
+   - The installer should also write the production `appsettings.json` files (or other configuration store) for both worker and UI with the correct `NamedPipeName` and optional auth token.
 
-```csharp
-using var pipe = new NamedPipeClientStream(".", "ImageDealerPipe", PipeDirection.InOut);
-await pipe.ConnectAsync();
+5. Logging and monitoring (required):
+   - Ensure `ILogger` sinks send logs to a file, Windows Event Log, or centralized logging system in production.
+   - Monitor connection failures (frequent reconnects), auth failures, and command latencies.
 
-using var writer = new StreamWriter(pipe) { AutoFlush = true };
-using var reader = new StreamReader(pipe);
+6. Hardening (recommended):
+   - If you require stronger guarantees, implement per-client authentication (e.g., Windows authentication / impersonation), or switch to a TLS-enabled channel (e.g., local HTTPS + Kestrel or gRPC over loopback with certificates).
 
-await writer.WriteLineAsync("status");
-var response = await reader.ReadLineAsync();
-```
+---
 
-## Configuration Options
+## Troubleshooting (common issues)
 
-### ImageDealer
+- `TimeoutException` on connect: typically a server not running, server busy, mismatched pipe name, or pipe ACL blocking clients. Check worker logs and ensure the pipe name matches and the worker is accepting connections.
+- Authentication failures: ensure `NamedPipeAuthToken` matches on both sides (UI and worker), or leave empty if not used.
+- Permission denied to set pipe ACLs: installer or service process may require elevated privileges to set `PipeSecurity`. If setting ACLs fails at runtime, server logs a warning and falls back to default ACLs (not recommended for production).
 
-- `BasePath` - Root folder for image processing (default: `C:\Images`)
-- `CompressionQuality` - JPEG quality 1-100 (default: 85)
-- `MaxConcurrentCompressions` - Max parallel compressions (default: 2)
-- `MaxConcurrentUploads` - Max parallel uploads (default: 2)
-- `ProcessingIntervalMs` - How often to check for new files (default: 1000ms)
-- `UploadRetryDelayMs` - Delay between upload retries (default: 5000ms)
-- `MaxRetryAttempts` - Max upload retry attempts (default: 3)
+---
 
-## Architecture
+## Extensibility and future work
 
-### ImageDealer Workflow
+- Multiplexing: if you need concurrent UI requests without head-of-line blocking, implement request-ID framing in the protocol (server must echo request IDs).
+- Protocol versioning: currently the HELLO/WELCOME exchange contains a `Version` field. Use it to gate protocol changes.
+- Transport alternatives: consider gRPC over loopback if you expect richer APIs or cross-platform clients.
 
-1. Monitor `incoming` folder for new image files
-2. Atomically move files to `processing` folder
-3. Compress images to JPEG format
-4. Move compressed images to `compressed` folder
-5. Upload to S3 using presigned POST URLs
-6. Delete files after successful upload
-7. Move failed files to `failed` folder
+---
 
-### State Management
+## Contributing
 
-Files transition through folders:
-- `incoming` → `processing` → `compressed` → (uploaded & deleted)
-- On error: → `failed`
+1. Fork the repository.
+2. Create a feature branch, implement tests where applicable, and open a PR against `main`.
 
-## Troubleshooting
+---
 
-### Images not uploading
+## License
 
-1. Check S3UrlServer is running and accessible
-2. Verify S3 endpoint configuration
-3. Check network connectivity
-4. Review logs for specific errors
-
-### Compression failures
-
-1. Verify source images are valid
-2. Check disk space
-3. Review compression quality settings
-
-### Named Pipe connection issues
-
-1. Ensure ImageDealer service is running
-2. Check pipe name matches configuration
-3. Verify permissions for pipe access
+See repository license (if any). If none, add one appropriate to your organization.

@@ -6,22 +6,8 @@ namespace ImageDealer.Services;
 
 public interface IFileProcessorService
 {
-    /// <summary>
-    /// Initialize all necessary folders (incoming, processing, compressed, failed)
-    /// </summary>
     void InitializeFolders();
-
-    /// <summary>
-    /// Returns up to batchSize files that are ready to process (not locked / recently modified)
-    /// </summary>
-    /// <param name="batchSize">Maximum number of files to return</param>
     IReadOnlyList<FileInfo> GetNextBatch(int batchSize);
-
-    /// <summary>
-    /// Processes a batch of files (compression + upload)
-    /// </summary>
-    /// <param name="batch">Files to process</param>
-    /// <param name="cancellationToken">Cancellation token</param>
     Task ProcessBatchAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken);
 }
 
@@ -60,9 +46,6 @@ public sealed class FileProcessorService : IFileProcessorService
         _logger.LogInformation("Initialized folders at {BasePath}", basePath);
     }
 
-    /// <summary>
-    /// Returns up to batchSize files that are ready (not locked / recently modified)
-    /// </summary>
     public IReadOnlyList<FileInfo> GetNextBatch(int batchSize)
     {
         var incomingPath = Path.Combine(_options.BasePath, _options.IncomingFolder);
@@ -85,19 +68,14 @@ public sealed class FileProcessorService : IFileProcessorService
 
     private bool IsFileReady(FileInfo file)
     {
-        // Only pick files that haven't changed in the last few seconds
         var minAge = TimeSpan.FromSeconds(_options.FileStableSeconds);
         return (DateTime.UtcNow - file.LastWriteTimeUtc) > minAge;
     }
 
-    /// <summary>
-    /// Processes a batch of files in two stages: compression then upload
-    /// </summary>
     public async Task ProcessBatchAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken)
     {
         var compressedFiles = new ConcurrentBag<(string FileName, string CompressedPath)>();
 
-        // Stage 1: Compress files in parallel
         await Parallel.ForEachAsync(
             batch,
             new ParallelOptions { MaxDegreeOfParallelism = batch.Count, CancellationToken = cancellationToken },
@@ -109,7 +87,6 @@ public sealed class FileProcessorService : IFileProcessorService
 
                 var originalFileName = fileInfo.Name;
 
-                // Always output JPEG
                 var compressedFileName =
                     Path.GetFileNameWithoutExtension(originalFileName) + ".jpg";
 
@@ -160,7 +137,6 @@ public sealed class FileProcessorService : IFileProcessorService
                 }
             });
 
-        // Stage 2: Upload all compressed files in parallel
         await Parallel.ForEachAsync(
             compressedFiles,
             new ParallelOptions { MaxDegreeOfParallelism = batch.Count, CancellationToken = cancellationToken },

@@ -24,5 +24,9 @@ namespace ImageDealer.Models
         public string LineId { get; set; } = "1";
 
         public string NamedPipeName { get; set; } = "ImageDealerPipe";
+        public bool EnableNamedPipeSecurity { get; set; } = false;
+        public string? NamedPipeAuthToken { get; set; }
+
+        public string[]? AllowedPipeUserSids { get; set; }
     }
 }

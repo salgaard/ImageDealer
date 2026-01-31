@@ -31,13 +31,11 @@ public sealed class S3Service : IS3Service
         TimeSpan validFor,
         long maxFileSizeBytes)
     {
-        // Prefix for folder
         var prefix = $"{customerId}/{lineId}/";
 
         var request = new CreatePresignedPostRequest
         {
             BucketName = _bucketName,
-            // ${filename} allows client to upload multiple files with original name
             Key = $"{prefix}${{filename}}",
             Expires = DateTime.UtcNow.Add(validFor)
         };

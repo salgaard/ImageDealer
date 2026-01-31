@@ -30,7 +30,7 @@ public class UrlController : ControllerBase
                 request.CustomerId,
                 request.LineId,
                 TimeSpan.FromHours(1),
-                50 * 1024 * 1024 // 50 MB max per file
+                50 * 1024 * 1024 // 50 MB
             );
 
             return Ok(presignedPost);

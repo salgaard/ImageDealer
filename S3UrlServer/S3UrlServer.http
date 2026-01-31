@@ -1,10 +1,5 @@
-# S3UrlServer API Test
-# Make sure the server is running at the host address below
 @S3UrlServer_HostAddress = http://localhost:5277
 
-################################################################
-# Test: Generate presigned upload URL for a customer/line
-################################################################
 POST {{S3UrlServer_HostAddress}}/api/url/get-upload-url
 Content-Type: application/json
 
@@ -13,9 +8,6 @@ Content-Type: application/json
   "LineId": "lineA"
 }
 
-################################################################
-# Test: Missing CustomerId (should return 400)
-################################################################
 POST {{S3UrlServer_HostAddress}}/api/url/get-upload-url
 Content-Type: application/json
 
@@ -24,20 +16,13 @@ Content-Type: application/json
   "LineId": "lineA"
 }
 
-################################################################
-# Test: Missing LineId (should return 400)
-################################################################
 POST {{S3UrlServer_HostAddress}}/api/url/get-upload-url
 Content-Type: application/json
-
 {
   "CustomerId": "customer123",
   "LineId": ""
 }
 
-################################################################
-# Optional: Another valid request for testing multiple files
-################################################################
 POST {{S3UrlServer_HostAddress}}/api/url/get-upload-url
 Content-Type: application/json
 

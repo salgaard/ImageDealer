@@ -1,15 +1,16 @@
 using ImageDealer;
+using System;
 using ImageDealer.Models;
 using ImageDealer.Services;
+using ImageDealer.Services.BackgroundServices;
 
 var builder = Host.CreateApplicationBuilder(args);
 
-// Configure options
 builder.Services.Configure<ImageDealerOptions>(
     builder.Configuration.GetSection(ImageDealerOptions.SectionName));
-builder.Services.AddSingleton(sp => sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ImageDealerOptions>>().Value);
+builder.Services.AddSingleton(sp =>
+    sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ImageDealerOptions>>().Value);
 
-// Register services
 builder.Services.AddSingleton<IImageCompressionService, ImageCompressionService>();
 builder.Services.AddHttpClient<IS3UploadService, S3UploadService>(client =>
 {
@@ -17,15 +18,20 @@ builder.Services.AddHttpClient<IS3UploadService, S3UploadService>(client =>
 });
 builder.Services.AddSingleton<IFileProcessorService, FileProcessorService>();
 
-// single semaphore to coordinate manual triggers + worker
 builder.Services.AddSingleton(new SemaphoreSlim(1, 1));
 
-// processing controller (toggle automatic processing)
 builder.Services.AddSingleton<ProcessingController>();
 
-// Register worker and named pipe hosted service
-builder.Services.AddHostedService<Worker>();
-builder.Services.AddHostedService<NamedPipeHostedService>();
+builder.Services.AddHostedService<ImageDealerBackgroundService>();
+
+builder.Services.AddHostedService<NamedPipeServer>();
 
 var host = builder.Build();
+
+var logger = host.Services.GetRequiredService<ILogger<Program>>();
+var options = host.Services.GetRequiredService<ImageDealerOptions>();
+
+logger.LogInformation("ImageDealer Server starting");
+logger.LogInformation("Named Pipe: {PipeName}", options.NamedPipeName);
+
 host.Run();
