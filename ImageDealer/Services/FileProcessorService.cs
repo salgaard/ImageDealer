@@ -111,7 +111,7 @@ public sealed class FileProcessorService : IFileProcessorService
                     await _compressionSemaphore.WaitAsync(ct);
                     try
                     {
-                        var success = await _compressionService.CompressImageAsync(
+                        var success = await _compressionService.CompressToJpegAsync(
                             processingFilePath,
                             compressedFilePath,
                             _options.CompressionQuality,
