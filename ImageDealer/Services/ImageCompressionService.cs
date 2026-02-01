@@ -6,15 +6,9 @@ namespace ImageDealer.Services
 {
     public interface IImageCompressionService
     {
-        Task<bool> CompressImageAsync(string sourcePath, string destinationPath, int quality, CancellationToken cancellationToken);
-        Task<bool> CompressImageAsync(string sourcePath, string destinationPath, int quality, JpegSubsample subsampling, CancellationToken cancellationToken);
-        Task<bool> CompressImageAsync(string sourcePath, string destinationPath, int quality, JpegSubsample subsampling, double[] transparencyBackground, CancellationToken cancellationToken);
-    }
-
-    public enum JpegSubsample
-    {
-        None,
-        Standard
+        Task<bool> CompressImageAsync(string sourcePath, string destinationPath, int quality, long originalFileSize, CancellationToken cancellationToken);
+        Task<bool> CompressImageAsync(string sourcePath, string destinationPath, int quality, long originalFileSize, JpegSubsample subsampling, CancellationToken cancellationToken);
+        Task<bool> CompressImageAsync(string sourcePath, string destinationPath, int quality, long originalFileSize, JpegSubsample subsampling, double[] transparencyBackground, CancellationToken cancellationToken);
     }
 
     public sealed class ImageCompressionService : IImageCompressionService, IDisposable
@@ -32,26 +26,28 @@ namespace ImageDealer.Services
             ModuleInitializer.VipsInitialize();
         }
 
-        public Task<bool> CompressImageAsync(string sourcePath, string destinationPath, int quality, CancellationToken cancellationToken)
+        public Task<bool> CompressImageAsync(string sourcePath, string destinationPath, int quality, long originalFileSize, CancellationToken cancellationToken)
         {
-            return CompressImageAsync(sourcePath, destinationPath, quality, JpegSubsample.None, cancellationToken);
+            return CompressImageAsync(sourcePath, destinationPath, quality, originalFileSize, Enums.ForeignSubsample.Off, cancellationToken);
         }
 
         public Task<bool> CompressImageAsync(
             string sourcePath,
             string destinationPath,
             int quality,
-            JpegSubsample subsampling,
+            long originalFileSize,
+            Enums.ForeignSubsample subsampling,
             CancellationToken cancellationToken)
         {
-            return CompressImageAsync(sourcePath, destinationPath, quality, subsampling, new double[] { 255, 255, 255 }, cancellationToken);
+            return CompressImageAsync(sourcePath, destinationPath, quality, originalFileSize, subsampling, new double[] { 255, 255, 255 }, cancellationToken);
         }
 
         public async Task<bool> CompressImageAsync(
             string sourcePath,
             string destinationPath,
             int quality,
-            JpegSubsample subsampling,
+            long originalFileSize,
+            Enums.ForeignSubsample subsampling,
             double[] transparencyBackground,
             CancellationToken cancellationToken)
         {
@@ -107,21 +103,15 @@ namespace ImageDealer.Services
 
                         cancellationToken.ThrowIfCancellationRequested();
 
-                        bool subsampleOn = subsampling == JpegSubsample.Standard;
-
-                        var onlyCompressionSW = Stopwatch.StartNew();
                         processedImage.Jpegsave(destinationPath,
 
                             q: clampedQuality,
-                            subsampleMode: subsampleOn
-                                ? Enums.ForeignSubsample.On : Enums.ForeignSubsample.Off,
+                            subsampleMode: subsampling,
                             optimizeCoding: true,
                             keep: Enums.ForeignKeep.None,
                             interlace: false
                         );
-                        onlyCompressionSW.Stop();
-                        _performanceLogger.Log(
-                            $"Only Compression took {sw.ElapsedMilliseconds} ms for file {Path.GetFileName(sourcePath)}");
+
                         var fileInfo = new FileInfo(destinationPath);
 
                         _logger.LogDebug(
@@ -130,15 +120,15 @@ namespace ImageDealer.Services
                             sourcePath, destinationPath, image.Width, image.Height,
                             clampedQuality, subsampling, fileInfo.Length);
 
+                        sw.Stop();
+
+                        _performanceLogger.Log(
+                            $"Compressing image took {sw.ElapsedMilliseconds} ms for file {Path.GetFileName(sourcePath)} -> {fileInfo.Name}... file size {originalFileSize} -> {fileInfo.Length}");
+
                         return true;
                     }
                     finally
                     {
-                        sw.Stop();
-
-                        _performanceLogger.Log(
-                            $"CompressImageAsync took {sw.ElapsedMilliseconds} ms for file {Path.GetFileName(sourcePath)}");
-
                         if (needsDisposal && processedImage != null)
                         {
                             processedImage.Dispose();

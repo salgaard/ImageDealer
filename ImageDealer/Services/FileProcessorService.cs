@@ -115,6 +115,7 @@ public sealed class FileProcessorService : IFileProcessorService
                             processingFilePath,
                             compressedFilePath,
                             _options.CompressionQuality,
+                            fileInfo.Length,
                             ct);
 
                         if (!success)
