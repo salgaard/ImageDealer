@@ -37,4 +37,17 @@ var options = host.Services.GetRequiredService<ImageDealerOptions>();
 logger.LogInformation("ImageDealer Server starting");
 logger.LogInformation("Named Pipe: {PipeName}", options.NamedPipeName);
 
+
+var version = NetVips.NetVips.Version(0);
+Console.WriteLine($"libvips version: {version}");
+try
+{
+    var introspect = NetVips.Introspect.Get("jxlsave");
+    Console.WriteLine("JPEG-XL save IS supported");
+}
+catch
+{
+    Console.WriteLine("JPEG-XL save NOT supported");
+}
+
 host.Run();
