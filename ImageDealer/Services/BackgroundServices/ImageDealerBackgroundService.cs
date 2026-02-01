@@ -69,7 +69,7 @@ namespace ImageDealer.Services.BackgroundServices
                             var batch = _fileProcessor.GetNextBatch(_options.BatchSize);
                             if (!batch.Any()) break;
 
-                            await _fileProcessor.ProcessBatchAsync(batch, stoppingToken);
+                            await _fileProcessor.ProcessBatchWithAllFormatsAsync(batch, stoppingToken);
 
                             await Task.Delay(200, stoppingToken);
                         }

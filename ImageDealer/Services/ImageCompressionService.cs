@@ -6,11 +6,27 @@ namespace ImageDealer.Services
 {
     public interface IImageCompressionService
     {
-        Task<bool> CompressToJpegAsync(string sourcePath, string destinationPath, int quality, long originalFileSize, CancellationToken cancellationToken);
-        Task<bool> CompressToJpegAsync(string sourcePath, string destinationPath, int quality, long originalFileSize, Enums.ForeignSubsample subsampling, CancellationToken cancellationToken);
-        Task<bool> CompressToJpegAsync(string sourcePath, string destinationPath, int quality, long originalFileSize, Enums.ForeignSubsample subsampling, double[] transparencyBackground, CancellationToken cancellationToken);
-        Task<bool> CompressToJpegXLLossyAsync(string sourcePath, string destinationPath, int quality, long originalFileSize, double[] transparencyBackground, CancellationToken cancellationToken);
-        Task<bool> CompressToJpegXLLosslessAsync(string sourcePath, string destinationPath, long originalFileSize, CancellationToken cancellationToken);
+        Task<bool> CompressToJpegAsync(
+            string sourcePath,
+            string destinationPath,
+            int quality,
+            long originalFileSize,
+            double[]? transparencyBackground,
+            CancellationToken cancellationToken);
+
+        Task<bool> CompressToJpegXLLossyAsync(
+            string sourcePath,
+            string destinationPath,
+            int quality,
+            long originalFileSize,
+            double[]? transparencyBackground,
+            CancellationToken cancellationToken);
+
+        Task<bool> CompressToJpegXLLosslessAsync(
+            string sourcePath,
+            string destinationPath,
+            long originalFileSize,
+            CancellationToken cancellationToken);
     }
 
     public sealed class ImageCompressionService : IImageCompressionService, IDisposable
@@ -18,7 +34,6 @@ namespace ImageDealer.Services
         private readonly ILogger<ImageCompressionService> _logger;
         private bool _disposed;
         private readonly FileLogger _performanceLogger;
-
 
         public ImageCompressionService(ILogger<ImageCompressionService> logger, FileLogger perfLogger)
         {
@@ -28,32 +43,14 @@ namespace ImageDealer.Services
             ModuleInitializer.VipsInitialize();
         }
 
-        public Task<bool> CompressToJpegAsync(string sourcePath, string destinationPath, int quality, long originalFileSize, CancellationToken cancellationToken)
-        {
-            return CompressToJpegAsync(sourcePath, destinationPath, quality, originalFileSize, Enums.ForeignSubsample.Off, cancellationToken);
-        }
-
-        public Task<bool> CompressToJpegAsync(
-            string sourcePath,
-            string destinationPath,
-            int quality,
-            long originalFileSize,
-            Enums.ForeignSubsample subsampling,
-            CancellationToken cancellationToken)
-        {
-            return CompressToJpegAsync(sourcePath, destinationPath, quality, originalFileSize, subsampling, new double[] { 255, 255, 255 }, cancellationToken);
-        }
-
         public async Task<bool> CompressToJpegAsync(
             string sourcePath,
             string destinationPath,
             int quality,
             long originalFileSize,
-            Enums.ForeignSubsample subsampling,
-            double[] transparencyBackground,
+            double[]? transparencyBackground,
             CancellationToken cancellationToken)
         {
-
             if (string.IsNullOrWhiteSpace(sourcePath))
                 throw new ArgumentException("Source path cannot be null or empty.", nameof(sourcePath));
 
@@ -91,24 +88,25 @@ namespace ImageDealer.Services
                         bool hasAlpha = image.HasAlpha();
 
                         _logger.LogDebug(
-                            "Processing image: {Source} ({Width}x{Height}, Bands: {Bands}, HasAlpha: {HasAlpha})",
+                            "Processing image for JPEG: {Source} ({Width}x{Height}, Bands: {Bands}, HasAlpha: {HasAlpha})",
                             sourcePath, image.Width, image.Height, image.Bands, hasAlpha);
 
+                        // JPEG doesn't support alpha, must flatten if alpha exists
                         if (hasAlpha)
                         {
-                            processedImage = image.Flatten(background: transparencyBackground);
+                            var background = transparencyBackground ?? new double[] { 255, 255, 255 };
+                            processedImage = image.Flatten(background: background);
                             needsDisposal = true;
 
                             _logger.LogDebug("Flattened alpha channel onto RGB({R}, {G}, {B}) background",
-                                transparencyBackground[0], transparencyBackground[1], transparencyBackground[2]);
+                                background[0], background[1], background[2]);
                         }
 
                         cancellationToken.ThrowIfCancellationRequested();
 
                         processedImage.Jpegsave(destinationPath,
-
                             q: clampedQuality,
-                            subsampleMode: subsampling,
+                            subsampleMode: Enums.ForeignSubsample.Off,
                             optimizeCoding: true,
                             keep: Enums.ForeignKeep.None,
                             interlace: false
@@ -117,15 +115,15 @@ namespace ImageDealer.Services
                         var fileInfo = new FileInfo(destinationPath);
 
                         _logger.LogDebug(
-                            "Compressed image: {Source} -> {Destination} " +
-                            "({Width}x{Height}, Quality: {Quality}, Subsampling: {Subsampling}, Output: {Size} bytes)",
+                            "Compressed image to JPEG: {Source} -> {Destination} " +
+                            "({Width}x{Height}, Quality: {Quality}, Output: {Size} bytes)",
                             sourcePath, destinationPath, image.Width, image.Height,
-                            clampedQuality, subsampling, fileInfo.Length);
+                            clampedQuality, fileInfo.Length);
 
                         sw.Stop();
 
                         _performanceLogger.Log(
-                            $"Compressing image took {sw.ElapsedMilliseconds} ms for file {Path.GetFileName(sourcePath)} -> {fileInfo.Name}... file size {originalFileSize} -> {fileInfo.Length}");
+                            $"JPEG compression took {sw.ElapsedMilliseconds} ms for file {Path.GetFileName(sourcePath)} -> {fileInfo.Name}... file size {originalFileSize} -> {fileInfo.Length}");
 
                         return true;
                     }
@@ -139,17 +137,17 @@ namespace ImageDealer.Services
                 }
                 catch (OperationCanceledException)
                 {
-                    _logger.LogInformation("Image compression cancelled: {Source}", sourcePath);
+                    _logger.LogInformation("JPEG compression cancelled: {Source}", sourcePath);
                     throw;
                 }
                 catch (VipsException ex)
                 {
-                    _logger.LogError(ex, "NetVips error compressing image: {Source}", sourcePath);
+                    _logger.LogError(ex, "NetVips error compressing image to JPEG: {Source}", sourcePath);
                     return false;
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Failed to compress image: {Source}", sourcePath);
+                    _logger.LogError(ex, "Failed to compress image to JPEG: {Source}", sourcePath);
                     return false;
                 }
             }, cancellationToken);
@@ -189,6 +187,7 @@ namespace ImageDealer.Services
                         "Processing image for lossless JPEG-XL: {Source} ({Width}x{Height}, Bands: {Bands}, HasAlpha: {HasAlpha})",
                         sourcePath, image.Width, image.Height, image.Bands, hasAlpha);
 
+                    // Lossless compression - preserves all image data including alpha
                     image.Jxlsave(destinationPath,
                         lossless: true,
                         effort: 7,
@@ -230,7 +229,7 @@ namespace ImageDealer.Services
             string destinationPath,
             int quality,
             long originalFileSize,
-            double[] transparencyBackground,
+            double[]? transparencyBackground,
             CancellationToken cancellationToken)
         {
             if (string.IsNullOrWhiteSpace(sourcePath))
@@ -268,6 +267,7 @@ namespace ImageDealer.Services
                             "Processing image for lossy JPEG-XL: {Source} ({Width}x{Height}, Bands: {Bands}, HasAlpha: {HasAlpha})",
                             sourcePath, image.Width, image.Height, image.Bands, hasAlpha);
 
+                        // Optionally flatten alpha channel (null = preserve transparency)
                         if (hasAlpha && transparencyBackground != null)
                         {
                             processedImage = image.Flatten(background: transparencyBackground);
@@ -275,9 +275,16 @@ namespace ImageDealer.Services
                             _logger.LogDebug("Flattened alpha channel onto RGB({R}, {G}, {B}) background",
                                 transparencyBackground[0], transparencyBackground[1], transparencyBackground[2]);
                         }
+                        else if (hasAlpha)
+                        {
+                            _logger.LogDebug("Preserving alpha channel in JPEG-XL output");
+                        }
 
                         cancellationToken.ThrowIfCancellationRequested();
 
+                        // Convert quality (1-100) to distance (0.0-15.0)
+                        // Quality 100 -> distance 0.0 (perceptually lossless)
+                        // Quality 1 -> distance 15.0 (low quality)
                         double distance = (100 - clampedQuality) * 15.0 / 99.0;
 
                         processedImage.Jxlsave(destinationPath,
@@ -350,7 +357,7 @@ namespace ImageDealer.Services
                     return;
 
                 NetVips.NetVips.Concurrency = 0;
-               
+
                 _initialized = true;
             }
         }
