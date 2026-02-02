@@ -83,9 +83,11 @@ public sealed class FileProcessorService : IFileProcessorService
         var sw = Stopwatch.StartNew();
         var compressedFiles = new ConcurrentBag<(string FileName, string CompressedPath)>();
 
+        var maxParallelism = Math.Min(batch.Count, _options.MaxConcurrentCompressions);
+
         await Parallel.ForEachAsync(
             batch,
-            new ParallelOptions { MaxDegreeOfParallelism = batch.Count, CancellationToken = cancellationToken },
+            new ParallelOptions { MaxDegreeOfParallelism = maxParallelism, CancellationToken = cancellationToken },
             async (fileInfo, ct) =>
             {
                 var processingPath = Path.Combine(_options.BasePath, _options.ProcessingFolder);
@@ -174,9 +176,11 @@ public sealed class FileProcessorService : IFileProcessorService
         sw.Stop();
         _performanceLogger.Log($"Compressed batch of {batch.Count} files to {_options.CompressionFormat} in {sw.ElapsedMilliseconds} ms");
 
+        var uploadParallelism = Math.Min(compressedFiles.Count, _options.MaxConcurrentUploads);
+
         await Parallel.ForEachAsync(
             compressedFiles,
-            new ParallelOptions { MaxDegreeOfParallelism = batch.Count, CancellationToken = cancellationToken },
+            new ParallelOptions { MaxDegreeOfParallelism = uploadParallelism, CancellationToken = cancellationToken },
             async (tuple, ct) =>
             {
                 var (fileName, compressedFilePath) = tuple;
@@ -236,7 +240,7 @@ public sealed class FileProcessorService : IFileProcessorService
 
         await Parallel.ForEachAsync(
             batch,
-            new ParallelOptions { MaxDegreeOfParallelism = batch.Count, CancellationToken = cancellationToken },
+            new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, _options.MaxConcurrentCompressions / 3), CancellationToken = cancellationToken },
             async (fileInfo, ct) =>
             {
                 var processingPath = Path.Combine(_options.BasePath, _options.ProcessingFolder);
@@ -247,6 +251,8 @@ public sealed class FileProcessorService : IFileProcessorService
                 var baseFileName = Path.GetFileNameWithoutExtension(originalFileName);
                 var processingFilePath = Path.Combine(processingPath, originalFileName);
 
+                var formatResults = new List<CompressionResult>();
+
                 try
                 {
                     if (!fileInfo.Exists) return;
@@ -254,90 +260,59 @@ public sealed class FileProcessorService : IFileProcessorService
                     File.Move(fileInfo.FullName, processingFilePath, overwrite: true);
                     _logger.LogDebug("Moved {FileName} to processing for format comparison", originalFileName);
 
-                    await _compressionSemaphore.WaitAsync(ct);
-                    try
+                    var compressionTasks = new[]
                     {
-                        var jpegPath = Path.Combine(compressedPath, $"{baseFileName}_jpeg.jpg");
-                        var jpegSw = Stopwatch.StartNew();
-                        var jpegSuccess = await _compressionService.CompressToJpegAsync(
-                            processingFilePath,
-                            jpegPath,
-                            _options.CompressionQuality,
-                            fileInfo.Length,
-                            _options.TransparencyBackground,
-                            ct);
-                        jpegSw.Stop();
+                        CompressToFormatAsync("JPEG", processingFilePath,
+                            Path.Combine(compressedPath, $"{baseFileName}_jpeg.jpg"),
+                            fileInfo, ct),
+                        CompressToFormatAsync("JPEG-XL Lossy", processingFilePath,
+                            Path.Combine(compressedPath, $"{baseFileName}_jxl_lossy.jxl"),
+                            fileInfo, ct),
+                        CompressToFormatAsync("JPEG-XL Lossless", processingFilePath,
+                            Path.Combine(compressedPath, $"{baseFileName}_jxl_lossless.jxl"),
+                            fileInfo, ct)
+                    };
 
-                        if (jpegSuccess)
-                        {
-                            results.Add(new CompressionResult
-                            {
-                                OriginalFileName = originalFileName,
-                                Format = "JPEG",
-                                OriginalSize = fileInfo.Length,
-                                CompressedSize = new FileInfo(jpegPath).Length,
-                                CompressionTimeMs = jpegSw.ElapsedMilliseconds,
-                                FilePath = jpegPath
-                            });
-                            _logger.LogDebug("JPEG compression complete for {FileName}: {Size} bytes in {Time}ms",
-                                originalFileName, new FileInfo(jpegPath).Length, jpegSw.ElapsedMilliseconds);
-                        }
+                    var completedResults = await Task.WhenAll(compressionTasks);
 
-                        var jxlLossyPath = Path.Combine(compressedPath, $"{baseFileName}_jxl_lossy.jxl");
-                        var jxlLossySw = Stopwatch.StartNew();
-                        var jxlLossySuccess = await _compressionService.CompressToJpegXLLossyAsync(
-                            processingFilePath,
-                            jxlLossyPath,
-                            _options.CompressionQuality,
-                            fileInfo.Length,
-                            _options.TransparencyBackground,
-                            ct);
-                        jxlLossySw.Stop();
+                    foreach (var result in completedResults.Where(r => r != null))
+                    {
+                        formatResults.Add(result!);
+                        results.Add(result!);
+                    }
 
-                        if (jxlLossySuccess)
-                        {
-                            results.Add(new CompressionResult
-                            {
-                                OriginalFileName = originalFileName,
-                                Format = "JPEG-XL Lossy",
-                                OriginalSize = fileInfo.Length,
-                                CompressedSize = new FileInfo(jxlLossyPath).Length,
-                                CompressionTimeMs = jxlLossySw.ElapsedMilliseconds,
-                                FilePath = jxlLossyPath
-                            });
-                            _logger.LogDebug("JPEG-XL Lossy compression complete for {FileName}: {Size} bytes in {Time}ms",
-                                originalFileName, new FileInfo(jxlLossyPath).Length, jxlLossySw.ElapsedMilliseconds);
-                        }
-
-                        var jxlLosslessPath = Path.Combine(compressedPath, $"{baseFileName}_jxl_lossless.jxl");
-                        var jxlLosslessSw = Stopwatch.StartNew();
-                        var jxlLosslessSuccess = await _compressionService.CompressToJpegXLLosslessAsync(
-                            processingFilePath,
-                            jxlLosslessPath,
-                            fileInfo.Length,
-                            ct);
-                        jxlLosslessSw.Stop();
-
-                        if (jxlLosslessSuccess)
-                        {
-                            results.Add(new CompressionResult
-                            {
-                                OriginalFileName = originalFileName,
-                                Format = "JPEG-XL Lossless",
-                                OriginalSize = fileInfo.Length,
-                                CompressedSize = new FileInfo(jxlLosslessPath).Length,
-                                CompressionTimeMs = jxlLosslessSw.ElapsedMilliseconds,
-                                FilePath = jxlLosslessPath
-                            });
-                            _logger.LogDebug("JPEG-XL Lossless compression complete for {FileName}: {Size} bytes in {Time}ms",
-                                originalFileName, new FileInfo(jxlLosslessPath).Length, jxlLosslessSw.ElapsedMilliseconds);
-                        }
-
+                    if (File.Exists(processingFilePath))
+                    {
                         File.Delete(processingFilePath);
                     }
-                    finally
+
+                    if (formatResults.Count > 0)
                     {
-                        _compressionSemaphore.Release();
+                        var bestResult = formatResults.OrderBy(r => r.CompressedSize).First();
+                        var savings = formatResults.Select(r =>
+                            $"{r.Format}: {r.CompressedSize / 1024.0:F1}KB ({(double)r.CompressedSize / r.OriginalSize * 100:F1}%)").ToList();
+
+                        _logger.LogInformation(
+                            "Compared formats for {FileName} ({OriginalSize:F1}KB) - Best: {BestFormat} - All: {AllResults}",
+                            originalFileName,
+                            fileInfo.Length / 1024.0,
+                            bestResult.Format,
+                            string.Join(", ", savings));
+                    }
+
+                    foreach (var result in formatResults)
+                    {
+                        try
+                        {
+                            if (File.Exists(result.FilePath))
+                            {
+                                File.Delete(result.FilePath);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(ex, "Failed to delete test file {FilePath}", result.FilePath);
+                        }
                     }
                 }
                 catch (Exception ex)
@@ -358,7 +333,8 @@ public sealed class FileProcessorService : IFileProcessorService
         {
             _performanceLogger.Log($"=== Compression Format Comparison for {batch.Count} files ===");
 
-            var grouped = results.GroupBy(r => r.Format);
+            var grouped = results.GroupBy(r => r.Format).OrderBy(g => g.Average(r => r.CompressionTimeMs));
+
             foreach (var group in grouped)
             {
                 var count = group.Count();
@@ -374,8 +350,86 @@ public sealed class FileProcessorService : IFileProcessorService
                     $"Avg Time: {avgTime,6:F0}ms | Total Saved: {totalSaved / 1024.0 / 1024.0,8:F2} MB ({totalSavedPercent:F1}%)");
             }
 
+            _performanceLogger.Log($"");
             _performanceLogger.Log($"Total test time: {sw.ElapsedMilliseconds} ms");
+            _performanceLogger.Log($"Successful compressions: {results.Count} / {batch.Count * 3} attempts");
             _performanceLogger.Log("=== End Comparison ===");
+        }
+    }
+
+    private async Task<CompressionResult?> CompressToFormatAsync(
+        string format,
+        string sourcePath,
+        string destinationPath,
+        FileInfo originalFile,
+        CancellationToken ct)
+    {
+        await _compressionSemaphore.WaitAsync(ct);
+        try
+        {
+            var sw = Stopwatch.StartNew();
+            bool success;
+
+            switch (format)
+            {
+                case "JPEG":
+                    success = await _compressionService.CompressToJpegAsync(
+                        sourcePath,
+                        destinationPath,
+                        _options.CompressionQuality,
+                        originalFile.Length,
+                        _options.TransparencyBackground,
+                        ct);
+                    break;
+
+                case "JPEG-XL Lossy":
+                    success = await _compressionService.CompressToJpegXLLossyAsync(
+                        sourcePath,
+                        destinationPath,
+                        _options.CompressionQuality,
+                        originalFile.Length,
+                        _options.TransparencyBackground,
+                        ct);
+                    break;
+
+                case "JPEG-XL Lossless":
+                    success = await _compressionService.CompressToJpegXLLosslessAsync(
+                        sourcePath,
+                        destinationPath,
+                        originalFile.Length,
+                        ct);
+                    break;
+
+                default:
+                    return null;
+            }
+
+            sw.Stop();
+
+            if (success && File.Exists(destinationPath))
+            {
+                return new CompressionResult
+                {
+                    OriginalFileName = originalFile.Name,
+                    Format = format,
+                    OriginalSize = originalFile.Length,
+                    CompressedSize = new FileInfo(destinationPath).Length,
+                    CompressionTimeMs = sw.ElapsedMilliseconds,
+                    FilePath = destinationPath,
+                    Success = true
+                };
+            }
+
+            return null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "{Format} compression failed for {FileName}", format, originalFile.Name);
+            return null;
+        }
+        finally
+        {
+            _compressionSemaphore.Release();
         }
     }
 
@@ -387,5 +441,6 @@ public sealed class FileProcessorService : IFileProcessorService
         public long CompressedSize { get; set; }
         public long CompressionTimeMs { get; set; }
         public string FilePath { get; set; } = string.Empty;
+        public bool Success { get; set; }
     }
 }

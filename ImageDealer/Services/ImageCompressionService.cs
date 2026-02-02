@@ -1,4 +1,4 @@
-using ImageDealer.Logging;
+﻿using ImageDealer.Logging;
 using NetVips;
 using System.Diagnostics;
 
@@ -39,8 +39,12 @@ namespace ImageDealer.Services
         {
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
             _performanceLogger = perfLogger;
-
-            ModuleInitializer.VipsInitialize();
+            NetVips.Log.SetLogHandler(
+                "VIPS",
+                NetVips.Enums.LogLevelFlags.Warning,
+                (domain, level, message) => { }
+            );
+            ModuleInitializer.Initialize();
         }
 
         public async Task<bool> CompressToJpegAsync(
@@ -70,8 +74,6 @@ namespace ImageDealer.Services
             {
                 try
                 {
-                    var sw = Stopwatch.StartNew();
-
                     cancellationToken.ThrowIfCancellationRequested();
 
                     var clampedQuality = Math.Clamp(quality, 1, 100);
@@ -91,7 +93,6 @@ namespace ImageDealer.Services
                             "Processing image for JPEG: {Source} ({Width}x{Height}, Bands: {Bands}, HasAlpha: {HasAlpha})",
                             sourcePath, image.Width, image.Height, image.Bands, hasAlpha);
 
-                        // JPEG doesn't support alpha, must flatten if alpha exists
                         if (hasAlpha)
                         {
                             var background = transparencyBackground ?? new double[] { 255, 255, 255 };
@@ -119,11 +120,6 @@ namespace ImageDealer.Services
                             "({Width}x{Height}, Quality: {Quality}, Output: {Size} bytes)",
                             sourcePath, destinationPath, image.Width, image.Height,
                             clampedQuality, fileInfo.Length);
-
-                        sw.Stop();
-
-                        _performanceLogger.Log(
-                            $"JPEG compression took {sw.ElapsedMilliseconds} ms for file {Path.GetFileName(sourcePath)} -> {fileInfo.Name}... file size {originalFileSize} -> {fileInfo.Length}");
 
                         return true;
                     }
@@ -153,6 +149,90 @@ namespace ImageDealer.Services
             }, cancellationToken);
         }
 
+        public async Task<bool> CompressToJpegXLLossyAsync(
+    string sourcePath,
+    string destinationPath,
+    int quality,
+    long originalFileSize,
+    double[]? transparencyBackground,
+    CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(sourcePath))
+                throw new ArgumentException("Source path cannot be null or empty.", nameof(sourcePath));
+            if (string.IsNullOrWhiteSpace(destinationPath))
+                throw new ArgumentException("Destination path cannot be null or empty.", nameof(destinationPath));
+            if (!File.Exists(sourcePath))
+                throw new FileNotFoundException("Source image file not found.", sourcePath);
+
+            var destinationDir = Path.GetDirectoryName(destinationPath);
+            if (!string.IsNullOrEmpty(destinationDir) && !Directory.Exists(destinationDir))
+                Directory.CreateDirectory(destinationDir);
+
+            try
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                double distance = Math.Clamp(1.0 + (100 - quality) * 0.04, 0.1, 15.0);
+
+                string ffArgs = $"-y -i \"{sourcePath}\" -c:v libjxl -distance {distance} -effort 7 \"{destinationPath}\"";
+
+                using var process = new Process
+                {
+                    StartInfo = new ProcessStartInfo
+                    {
+                        FileName = "ffmpeg",
+                        Arguments = ffArgs,
+                        RedirectStandardOutput = false, 
+                        RedirectStandardError = true,  
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    },
+                    EnableRaisingEvents = true
+                };
+
+                string? ffmpegError = null;
+                process.ErrorDataReceived += (s, e) =>
+                {
+                    if (!string.IsNullOrWhiteSpace(e.Data))
+                        ffmpegError += e.Data + Environment.NewLine;
+                };
+
+                process.Start();
+                process.BeginErrorReadLine();
+
+                using (cancellationToken.Register(() =>
+                {
+                    try { if (!process.HasExited) process.Kill(); } catch { }
+                }))
+                {
+                    await process.WaitForExitAsync(cancellationToken);
+                }
+
+                if (process.ExitCode != 0)
+                {
+                    _logger.LogError("FFmpeg error compressing lossy JPEG-XL: {Error}", ffmpegError);
+                    return false;
+                }
+
+                var fileInfo = new FileInfo(destinationPath);
+                _logger.LogDebug(
+                    "Compressed image to lossy JPEG-XL: {Source} -> {Destination} (Distance: {Distance}, Output: {Size} bytes)",
+                    sourcePath, destinationPath, distance, fileInfo.Length);
+
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Lossy JPEG-XL compression cancelled: {Source}", sourcePath);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed lossy JPEG-XL compression: {Source}", sourcePath);
+                return false;
+            }
+        }
+
         public async Task<bool> CompressToJpegXLLosslessAsync(
             string sourcePath,
             string destinationPath,
@@ -168,169 +248,71 @@ namespace ImageDealer.Services
 
             var destinationDir = Path.GetDirectoryName(destinationPath);
             if (!string.IsNullOrEmpty(destinationDir) && !Directory.Exists(destinationDir))
-            {
                 Directory.CreateDirectory(destinationDir);
-            }
 
-            return await Task.Run(() =>
+            try
             {
-                try
+                cancellationToken.ThrowIfCancellationRequested();
+
+                string ffArgs = $"-y -i \"{sourcePath}\" -c:v libjxl -distance 0.0 -effort 7 -update 1 \"{destinationPath}\"";
+
+                using var process = new Process
                 {
-                    var sw = Stopwatch.StartNew();
-                    cancellationToken.ThrowIfCancellationRequested();
+                    StartInfo = new ProcessStartInfo
+                    {
+                        FileName = "ffmpeg",
+                        Arguments = ffArgs,
+                        RedirectStandardOutput = false,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    },
+                    EnableRaisingEvents = true
+                };
 
-                    using var image = Image.NewFromFile(sourcePath, access: Enums.Access.Sequential);
-                    cancellationToken.ThrowIfCancellationRequested();
+                string? ffmpegError = null;
+                process.ErrorDataReceived += (s, e) =>
+                {
+                    if (!string.IsNullOrWhiteSpace(e.Data))
+                        ffmpegError += e.Data + Environment.NewLine;
+                };
 
-                    bool hasAlpha = image.HasAlpha();
-                    _logger.LogDebug(
-                        "Processing image for lossless JPEG-XL: {Source} ({Width}x{Height}, Bands: {Bands}, HasAlpha: {HasAlpha})",
-                        sourcePath, image.Width, image.Height, image.Bands, hasAlpha);
+                process.Start();
+                process.BeginErrorReadLine();
 
-                    // Lossless compression - preserves all image data including alpha
-                    image.Jxlsave(destinationPath,
-                        lossless: true,
-                        effort: 7,
-                        keep: Enums.ForeignKeep.None
-                    );
-
-                    var fileInfo = new FileInfo(destinationPath);
-                    _logger.LogDebug(
-                        "Compressed image to lossless JPEG-XL: {Source} -> {Destination} " +
-                        "({Width}x{Height}, Output: {Size} bytes)",
-                        sourcePath, destinationPath, image.Width, image.Height, fileInfo.Length);
-
-                    sw.Stop();
-                    _performanceLogger.Log(
-                        $"Lossless JPEG-XL compression took {sw.ElapsedMilliseconds} ms for file {Path.GetFileName(sourcePath)} -> {fileInfo.Name}... file size {originalFileSize} -> {fileInfo.Length}");
-
-                    return true;
+                using (cancellationToken.Register(() =>
+                {
+                    try { if (!process.HasExited) process.Kill(); } catch { }
+                }))
+                {
+                    await process.WaitForExitAsync(cancellationToken);
                 }
-                catch (OperationCanceledException)
+
+                if (process.ExitCode != 0)
                 {
-                    _logger.LogInformation("Lossless JPEG-XL compression cancelled: {Source}", sourcePath);
-                    throw;
-                }
-                catch (VipsException ex)
-                {
-                    _logger.LogError(ex, "NetVips error compressing image to lossless JPEG-XL: {Source}", sourcePath);
+                    _logger.LogError("FFmpeg error compressing lossless JPEG-XL: {Error}", ffmpegError);
                     return false;
                 }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Failed to compress image to lossless JPEG-XL: {Source}", sourcePath);
-                    return false;
-                }
-            }, cancellationToken);
+
+                var fileInfo = new FileInfo(destinationPath);
+                _logger.LogDebug(
+                    "Compressed image to lossless JPEG-XL: {Source} -> {Destination}, Output: {Size} bytes",
+                    sourcePath, destinationPath, fileInfo.Length);
+
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                _logger.LogInformation("Lossless JPEG-XL compression cancelled: {Source}", sourcePath);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed lossless JPEG-XL compression: {Source}", sourcePath);
+                return false;
+            }
         }
 
-        public async Task<bool> CompressToJpegXLLossyAsync(
-            string sourcePath,
-            string destinationPath,
-            int quality,
-            long originalFileSize,
-            double[]? transparencyBackground,
-            CancellationToken cancellationToken)
-        {
-            if (string.IsNullOrWhiteSpace(sourcePath))
-                throw new ArgumentException("Source path cannot be null or empty.", nameof(sourcePath));
-            if (string.IsNullOrWhiteSpace(destinationPath))
-                throw new ArgumentException("Destination path cannot be null or empty.", nameof(destinationPath));
-            if (!File.Exists(sourcePath))
-                throw new FileNotFoundException("Source image file not found.", sourcePath);
-
-            var destinationDir = Path.GetDirectoryName(destinationPath);
-            if (!string.IsNullOrEmpty(destinationDir) && !Directory.Exists(destinationDir))
-            {
-                Directory.CreateDirectory(destinationDir);
-            }
-
-            return await Task.Run(() =>
-            {
-                try
-                {
-                    var sw = Stopwatch.StartNew();
-                    cancellationToken.ThrowIfCancellationRequested();
-
-                    var clampedQuality = Math.Clamp(quality, 1, 100);
-
-                    using var image = Image.NewFromFile(sourcePath, access: Enums.Access.Sequential);
-                    cancellationToken.ThrowIfCancellationRequested();
-
-                    Image processedImage = image;
-                    bool needsDisposal = false;
-
-                    try
-                    {
-                        bool hasAlpha = image.HasAlpha();
-                        _logger.LogDebug(
-                            "Processing image for lossy JPEG-XL: {Source} ({Width}x{Height}, Bands: {Bands}, HasAlpha: {HasAlpha})",
-                            sourcePath, image.Width, image.Height, image.Bands, hasAlpha);
-
-                        // Optionally flatten alpha channel (null = preserve transparency)
-                        if (hasAlpha && transparencyBackground != null)
-                        {
-                            processedImage = image.Flatten(background: transparencyBackground);
-                            needsDisposal = true;
-                            _logger.LogDebug("Flattened alpha channel onto RGB({R}, {G}, {B}) background",
-                                transparencyBackground[0], transparencyBackground[1], transparencyBackground[2]);
-                        }
-                        else if (hasAlpha)
-                        {
-                            _logger.LogDebug("Preserving alpha channel in JPEG-XL output");
-                        }
-
-                        cancellationToken.ThrowIfCancellationRequested();
-
-                        // Convert quality (1-100) to distance (0.0-15.0)
-                        // Quality 100 -> distance 0.0 (perceptually lossless)
-                        // Quality 1 -> distance 15.0 (low quality)
-                        double distance = (100 - clampedQuality) * 15.0 / 99.0;
-
-                        processedImage.Jxlsave(destinationPath,
-                            distance: distance,
-                            effort: 7,
-                            keep: Enums.ForeignKeep.None
-                        );
-
-                        var fileInfo = new FileInfo(destinationPath);
-                        _logger.LogDebug(
-                            "Compressed image to lossy JPEG-XL: {Source} -> {Destination} " +
-                            "({Width}x{Height}, Quality: {Quality}, Distance: {Distance:F2}, Output: {Size} bytes)",
-                            sourcePath, destinationPath, image.Width, image.Height,
-                            clampedQuality, distance, fileInfo.Length);
-
-                        sw.Stop();
-                        _performanceLogger.Log(
-                            $"Lossy JPEG-XL compression took {sw.ElapsedMilliseconds} ms for file {Path.GetFileName(sourcePath)} -> {fileInfo.Name}... file size {originalFileSize} -> {fileInfo.Length}");
-
-                        return true;
-                    }
-                    finally
-                    {
-                        if (needsDisposal && processedImage != null)
-                        {
-                            processedImage.Dispose();
-                        }
-                    }
-                }
-                catch (OperationCanceledException)
-                {
-                    _logger.LogInformation("Lossy JPEG-XL compression cancelled: {Source}", sourcePath);
-                    throw;
-                }
-                catch (VipsException ex)
-                {
-                    _logger.LogError(ex, "NetVips error compressing image to lossy JPEG-XL: {Source}", sourcePath);
-                    return false;
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Failed to compress image to lossy JPEG-XL: {Source}", sourcePath);
-                    return false;
-                }
-            }, cancellationToken);
-        }
 
         public void Dispose()
         {
@@ -338,28 +320,6 @@ namespace ImageDealer.Services
                 return;
 
             _disposed = true;
-        }
-    }
-
-    internal static class ModuleInitializer
-    {
-        private static bool _initialized = false;
-        private static readonly object _lock = new object();
-
-        public static void VipsInitialize()
-        {
-            if (_initialized)
-                return;
-
-            lock (_lock)
-            {
-                if (_initialized)
-                    return;
-
-                NetVips.NetVips.Concurrency = 0;
-
-                _initialized = true;
-            }
         }
     }
 }

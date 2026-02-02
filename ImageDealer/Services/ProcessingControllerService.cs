@@ -2,7 +2,7 @@ using System.Threading;
 
 namespace ImageDealer.Services
 {
-    public sealed class ProcessingController
+    public sealed class ProcessingControllerService
     {
         private volatile int _autoEnabled = 1;
 

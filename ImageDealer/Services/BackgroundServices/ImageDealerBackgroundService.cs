@@ -1,11 +1,6 @@
 ﻿using ImageDealer.Models;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using System.IO;
-using System.IO.Enumeration;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 
 namespace ImageDealer.Services.BackgroundServices
 {
@@ -16,7 +11,7 @@ namespace ImageDealer.Services.BackgroundServices
         private readonly ImageDealerOptions _options;
         private readonly SemaphoreSlim _signal = new SemaphoreSlim(0);
         private readonly SemaphoreSlim _processingLock;
-        private readonly ProcessingController _processingController;
+        private readonly ProcessingControllerService _processingController;
         private FileSystemWatcher? _watcher;
 
         public ImageDealerBackgroundService(
@@ -24,7 +19,7 @@ namespace ImageDealer.Services.BackgroundServices
             IFileProcessorService fileProcessor,
             ImageDealerOptions options,
             SemaphoreSlim processingLock,
-            ProcessingController processingController)
+            ProcessingControllerService processingController)
         {
             _logger = logger;
             _fileProcessor = fileProcessor;
@@ -69,9 +64,14 @@ namespace ImageDealer.Services.BackgroundServices
                             var batch = _fileProcessor.GetNextBatch(_options.BatchSize);
                             if (!batch.Any()) break;
 
+                            // Choose processing method based on configuration
+                            // Use ProcessBatchAsync for production (single format, uploads to S3)
+                            //await _fileProcessor.ProcessBatchAsync(batch, stoppingToken);
+
+                            // Test/Benchmark mode: compresses to all formats for comparison, deletes all files
                             await _fileProcessor.ProcessBatchWithAllFormatsAsync(batch, stoppingToken);
 
-                            await Task.Delay(200, stoppingToken);
+                            await Task.Delay(1000, stoppingToken);
                         }
                     }
                     finally

@@ -12,7 +12,6 @@ namespace ImageDealer.Models
         public string FailedFolder { get; set; } = "failed";
         public int CompressionQuality { get; set; } = 85;
 
-        // Compression format options
         public CompressionFormat CompressionFormat { get; set; } = CompressionFormat.Jpeg;
         public double[]? TransparencyBackground { get; set; } = new double[] { 255, 255, 255 };
 

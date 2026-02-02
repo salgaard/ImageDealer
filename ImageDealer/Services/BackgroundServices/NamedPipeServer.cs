@@ -16,14 +16,14 @@ namespace ImageDealer.Services.BackgroundServices
     {
         private readonly ImageDealerOptions _options;
         private readonly ILogger<NamedPipeServer> _logger;
-        private readonly ProcessingController _processingController;
+        private readonly ProcessingControllerService _processingController;
 
         public NamedPipeServer(
             ImageDealerOptions options,
             IFileProcessorService fileProcessor,
             ILogger<NamedPipeServer> logger,
             SemaphoreSlim processingLock,
-            ProcessingController processingController)
+            ProcessingControllerService processingController)
         {
             _options = options;
             _logger = logger;
