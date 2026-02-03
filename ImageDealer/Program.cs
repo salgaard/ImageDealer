@@ -1,7 +1,7 @@
 using ImageDealer.Models;
 using ImageDealer.Services;
-using ImageDealer.Services.BackgroundServices;
 using ImageDealer.Logging;
+using ImageDealer.Services.BackgroundServices;
 
 var builder = Host.CreateApplicationBuilder(args);
 
@@ -9,23 +9,19 @@ builder.Services.AddSingleton(new FileLogger("logs/performance_test.log"));
 
 builder.Services.Configure<ImageDealerOptions>(
     builder.Configuration.GetSection(ImageDealerOptions.SectionName));
+
 builder.Services.AddSingleton(sp =>
     sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ImageDealerOptions>>().Value);
 
 builder.Services.AddSingleton<IImageCompressionService, ImageCompressionService>();
-builder.Services.AddHttpClient<IS3UploadService, S3UploadService>(client =>
-{
-    client.Timeout = TimeSpan.FromMinutes(5);
-});
+builder.Services.AddHttpClient<IS3UploadService, S3UploadService>();
 builder.Services.AddSingleton<IFileProcessorService, FileProcessorService>();
-
-builder.Services.AddSingleton(new SemaphoreSlim(1, 1));
-
 builder.Services.AddSingleton<ProcessingControllerService>();
 
-builder.Services.AddHostedService<ImageDealerBackgroundService>();
+builder.Services.AddSingleton<NamedPipeServer>();
+builder.Services.AddHostedService<NamedPipeServer>(sp => sp.GetRequiredService<NamedPipeServer>());
 
-builder.Services.AddHostedService<NamedPipeServer>();
+builder.Services.AddHostedService<ImageDealerBackgroundService>();
 
 var host = builder.Build();
 
@@ -34,7 +30,5 @@ var options = host.Services.GetRequiredService<ImageDealerOptions>();
 
 logger.LogInformation("ImageDealer Server starting");
 logger.LogInformation("Named Pipe: {PipeName}", options.NamedPipeName);
-
-
 
 host.Run();

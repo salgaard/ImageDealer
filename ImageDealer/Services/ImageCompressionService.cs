@@ -10,22 +10,21 @@ namespace ImageDealer.Services
             string sourcePath,
             string destinationPath,
             int quality,
-            long originalFileSize,
             double[]? transparencyBackground,
             CancellationToken cancellationToken);
 
         Task<bool> CompressToJpegXLLossyAsync(
             string sourcePath,
             string destinationPath,
-            int quality,
-            long originalFileSize,
-            double[]? transparencyBackground,
+            double distance,
+            int effort,
+            bool modular,
             CancellationToken cancellationToken);
 
         Task<bool> CompressToJpegXLLosslessAsync(
             string sourcePath,
             string destinationPath,
-            long originalFileSize,
+            int effort,
             CancellationToken cancellationToken);
     }
 
@@ -51,7 +50,6 @@ namespace ImageDealer.Services
             string sourcePath,
             string destinationPath,
             int quality,
-            long originalFileSize,
             double[]? transparencyBackground,
             CancellationToken cancellationToken)
         {
@@ -150,12 +148,12 @@ namespace ImageDealer.Services
         }
 
         public async Task<bool> CompressToJpegXLLossyAsync(
-    string sourcePath,
-    string destinationPath,
-    int quality,
-    long originalFileSize,
-    double[]? transparencyBackground,
-    CancellationToken cancellationToken)
+            string sourcePath,
+            string destinationPath,
+            double distance,
+            int effort,
+            bool modular,
+            CancellationToken cancellationToken)
         {
             if (string.IsNullOrWhiteSpace(sourcePath))
                 throw new ArgumentException("Source path cannot be null or empty.", nameof(sourcePath));
@@ -164,41 +162,28 @@ namespace ImageDealer.Services
             if (!File.Exists(sourcePath))
                 throw new FileNotFoundException("Source image file not found.", sourcePath);
 
+            if (distance < 0.0 || distance > 15.0)
+                throw new ArgumentOutOfRangeException(nameof(distance), "Distance must be between 0.0 and 15.0.");
+            if (effort < 1 || effort > 9)
+                throw new ArgumentOutOfRangeException(nameof(effort), "Effort must be between 1 and 9.");
+
             var destinationDir = Path.GetDirectoryName(destinationPath);
-            if (!string.IsNullOrEmpty(destinationDir) && !Directory.Exists(destinationDir))
+            if (!string.IsNullOrEmpty(destinationDir))
                 Directory.CreateDirectory(destinationDir);
 
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                double distance = Math.Clamp(1.0 + (100 - quality) * 0.04, 0.1, 15.0);
+                var ffArgs =
+                    $"-y -i \"{sourcePath}\" " +
+                    $"-c:v libjxl " +
+                    $"-distance {distance} " +
+                    $"-effort {effort} " +
+                    (modular ? "-modular 1 " : "") +
+                    $"\"{destinationPath}\"";
 
-                string ffArgs = $"-y -i \"{sourcePath}\" -c:v libjxl -distance {distance} -effort 7 \"{destinationPath}\"";
-
-                using var process = new Process
-                {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = "ffmpeg",
-                        Arguments = ffArgs,
-                        RedirectStandardOutput = false, 
-                        RedirectStandardError = true,  
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    },
-                    EnableRaisingEvents = true
-                };
-
-                string? ffmpegError = null;
-                process.ErrorDataReceived += (s, e) =>
-                {
-                    if (!string.IsNullOrWhiteSpace(e.Data))
-                        ffmpegError += e.Data + Environment.NewLine;
-                };
-
-                process.Start();
-                process.BeginErrorReadLine();
+                using var process = StartFfmpeg(ffArgs, out var ffmpegError);
 
                 using (cancellationToken.Register(() =>
                 {
@@ -210,14 +195,16 @@ namespace ImageDealer.Services
 
                 if (process.ExitCode != 0)
                 {
-                    _logger.LogError("FFmpeg error compressing lossy JPEG-XL: {Error}", ffmpegError);
+                    _logger.LogError(
+                        "FFmpeg lossy JPEG-XL failed (d={Distance}, e={Effort}, modular={Modular}): {Error}",
+                        distance, effort, modular, ffmpegError);
                     return false;
                 }
 
-                var fileInfo = new FileInfo(destinationPath);
                 _logger.LogDebug(
-                    "Compressed image to lossy JPEG-XL: {Source} -> {Destination} (Distance: {Distance}, Output: {Size} bytes)",
-                    sourcePath, destinationPath, distance, fileInfo.Length);
+                    "Lossy JXL OK: {Source} → {Dest} (d={Distance}, e={Effort}, modular={Modular}, size={Size} bytes)",
+                    sourcePath, destinationPath, distance, effort, modular,
+                    new FileInfo(destinationPath).Length);
 
                 return true;
             }
@@ -233,10 +220,11 @@ namespace ImageDealer.Services
             }
         }
 
+
         public async Task<bool> CompressToJpegXLLosslessAsync(
             string sourcePath,
             string destinationPath,
-            long originalFileSize,
+            int effort,
             CancellationToken cancellationToken)
         {
             if (string.IsNullOrWhiteSpace(sourcePath))
@@ -246,39 +234,26 @@ namespace ImageDealer.Services
             if (!File.Exists(sourcePath))
                 throw new FileNotFoundException("Source image file not found.", sourcePath);
 
+            if (effort < 1 || effort > 9)
+                throw new ArgumentOutOfRangeException(nameof(effort), "Effort must be between 1 and 9.");
+
             var destinationDir = Path.GetDirectoryName(destinationPath);
-            if (!string.IsNullOrEmpty(destinationDir) && !Directory.Exists(destinationDir))
+            if (!string.IsNullOrEmpty(destinationDir))
                 Directory.CreateDirectory(destinationDir);
 
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                string ffArgs = $"-y -i \"{sourcePath}\" -c:v libjxl -distance 0.0 -effort 7 -update 1 \"{destinationPath}\"";
+                var ffArgs =
+                    $"-y -i \"{sourcePath}\" " +
+                    $"-c:v libjxl " +
+                    $"-distance 0.0 " +
+                    $"-effort {effort} " +
+                    $"-modular 1 " +
+                    $"\"{destinationPath}\"";
 
-                using var process = new Process
-                {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = "ffmpeg",
-                        Arguments = ffArgs,
-                        RedirectStandardOutput = false,
-                        RedirectStandardError = true,
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    },
-                    EnableRaisingEvents = true
-                };
-
-                string? ffmpegError = null;
-                process.ErrorDataReceived += (s, e) =>
-                {
-                    if (!string.IsNullOrWhiteSpace(e.Data))
-                        ffmpegError += e.Data + Environment.NewLine;
-                };
-
-                process.Start();
-                process.BeginErrorReadLine();
+                using var process = StartFfmpeg(ffArgs, out var ffmpegError);
 
                 using (cancellationToken.Register(() =>
                 {
@@ -290,14 +265,16 @@ namespace ImageDealer.Services
 
                 if (process.ExitCode != 0)
                 {
-                    _logger.LogError("FFmpeg error compressing lossless JPEG-XL: {Error}", ffmpegError);
+                    _logger.LogError(
+                        "FFmpeg lossless JPEG-XL failed (e={Effort}): {Error}",
+                        effort, ffmpegError);
                     return false;
                 }
 
-                var fileInfo = new FileInfo(destinationPath);
                 _logger.LogDebug(
-                    "Compressed image to lossless JPEG-XL: {Source} -> {Destination}, Output: {Size} bytes",
-                    sourcePath, destinationPath, fileInfo.Length);
+                    "Lossless JXL OK: {Source} → {Dest} (e={Effort}, size={Size} bytes)",
+                    sourcePath, destinationPath, effort,
+                    new FileInfo(destinationPath).Length);
 
                 return true;
             }
@@ -312,6 +289,37 @@ namespace ImageDealer.Services
                 return false;
             }
         }
+
+        private static Process StartFfmpeg(string arguments, out string? stderr)
+        {
+            string? localStderr = null;
+
+            var process = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = "ffmpeg",
+                    Arguments = arguments,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                },
+                EnableRaisingEvents = true
+            };
+
+            process.ErrorDataReceived += (_, e) =>
+            {
+                if (!string.IsNullOrWhiteSpace(e.Data))
+                    localStderr += e.Data + Environment.NewLine;
+            };
+
+            process.Start();
+            process.BeginErrorReadLine();
+
+            stderr = localStderr;
+            return process;
+        }
+
 
 
         public void Dispose()

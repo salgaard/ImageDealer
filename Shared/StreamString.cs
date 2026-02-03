@@ -1,10 +1,10 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace ImageDealer.Helpers
+namespace Shared
 {
     public class StreamString
     {
@@ -18,24 +18,17 @@ namespace ImageDealer.Helpers
 
         public async Task<string?> ReadStringAsync(CancellationToken cancellationToken = default)
         {
-            int hi = _stream.ReadByte();
-            if (hi < 0) return null;
-            int lo = _stream.ReadByte();
-            if (lo < 0) return null;
+            var lengthBytes = new byte[2];
+            int bytesRead = await ReadExactlyAsync(lengthBytes, cancellationToken).ConfigureAwait(false);
+            if (bytesRead == 0) return null;
 
-            int len = (hi << 8) + lo;
+            int len = (lengthBytes[0] << 8) + lengthBytes[1];
             if (len == 0) return string.Empty;
 
             var buffer = new byte[len];
-            int read = 0;
-            while (read < len)
-            {
-                int n = await _stream.ReadAsync(buffer, read, len - read, cancellationToken).ConfigureAwait(false);
-                if (n == 0) break;
-                read += n;
-            }
+            bytesRead = await ReadExactlyAsync(buffer, cancellationToken).ConfigureAwait(false);
 
-            return _encoding.GetString(buffer, 0, read);
+            return _encoding.GetString(buffer, 0, bytesRead);
         }
 
         public async Task WriteStringAsync(string value, CancellationToken cancellationToken = default)
@@ -43,12 +36,29 @@ namespace ImageDealer.Helpers
             var buffer = _encoding.GetBytes(value ?? string.Empty);
             if (buffer.Length > ushort.MaxValue) throw new ArgumentException("String too long", nameof(value));
 
-            byte hi = (byte)(buffer.Length / 256);
-            byte lo = (byte)(buffer.Length & 255);
+            byte hi = (byte)(buffer.Length >> 8);
+            byte lo = (byte)(buffer.Length & 0xFF);
 
             await _stream.WriteAsync(new[] { hi, lo }, 0, 2, cancellationToken).ConfigureAwait(false);
             await _stream.WriteAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false);
             await _stream.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
+
+        private async Task<int> ReadExactlyAsync(byte[] buffer, CancellationToken cancellationToken)
+        {
+            int offset = 0;
+            int remaining = buffer.Length;
+
+            while (remaining > 0)
+            {
+                int n = await _stream.ReadAsync(buffer, offset, remaining, cancellationToken).ConfigureAwait(false);
+                if (n == 0) break;
+                offset += n;
+                remaining -= n;
+            }
+
+            return offset;
+        }
     }
+
 }

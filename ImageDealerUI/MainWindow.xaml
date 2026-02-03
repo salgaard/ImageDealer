@@ -8,6 +8,7 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
+        <!-- Top buttons and status -->
         <StackPanel Orientation="Horizontal" Grid.Row="0" Margin="0,0,0,8" HorizontalAlignment="Left" VerticalAlignment="Center" >
             <Button x:Name="RefreshButton" Width="110" Height="28" Margin="0,0,8,0" Click="RefreshButton_Click">Refresh</Button>
             <Button x:Name="StartAutoButton" Width="140" Height="28" Margin="0,0,8,0" Click="StartAutoButton_Click">Start Auto</Button>
@@ -15,6 +16,7 @@
             <TextBlock x:Name="StatusText" VerticalAlignment="Center" FontWeight="Bold" Margin="8,0,0,0"/>
         </StackPanel>
 
+        <!-- Grid for folder lists -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
@@ -25,20 +27,48 @@
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
+            <!-- Incoming -->
             <GroupBox Header="Incoming" Grid.Row="0" Grid.Column="0" Margin="6">
-                <ListBox x:Name="IncomingList" />
+                <ListBox x:Name="IncomingList">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                </ListBox>
             </GroupBox>
 
+            <!-- Processing -->
             <GroupBox Header="Processing" Grid.Row="0" Grid.Column="1" Margin="6">
-                <ListBox x:Name="ProcessingList" />
+                <ListBox x:Name="ProcessingList">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                </ListBox>
             </GroupBox>
 
+            <!-- Compressed -->
             <GroupBox Header="Compressed" Grid.Row="1" Grid.Column="0" Margin="6">
-                <ListBox x:Name="CompressedList" />
+                <ListBox x:Name="CompressedList">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                </ListBox>
             </GroupBox>
 
+            <!-- Failed -->
             <GroupBox Header="Failed" Grid.Row="1" Grid.Column="1" Margin="6">
-                <ListBox x:Name="FailedList" />
+                <ListBox x:Name="FailedList">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                </ListBox>
             </GroupBox>
         </Grid>
     </Grid>

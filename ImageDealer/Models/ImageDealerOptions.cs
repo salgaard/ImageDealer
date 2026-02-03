@@ -5,28 +5,25 @@ namespace ImageDealer.Models
     public sealed class ImageDealerOptions
     {
         public const string SectionName = "ImageDealer";
-        public string BasePath { get; set; } = @"C:\Images";
-        public string IncomingFolder { get; set; } = "incoming";
-        public string ProcessingFolder { get; set; } = "processing";
-        public string CompressedFolder { get; set; } = "compressed";
-        public string FailedFolder { get; set; } = "failed";
-        public int CompressionQuality { get; set; } = 85;
-
-        public CompressionFormat CompressionFormat { get; set; } = CompressionFormat.Jpeg;
-        public double[]? TransparencyBackground { get; set; } = new double[] { 255, 255, 255 };
-
-        public int MaxConcurrentCompressions { get; set; } = 2;
-        public int MaxConcurrentUploads { get; set; } = 2;
-        public int ProcessingIntervalMs { get; set; } = 1000;
-        public int UploadRetryDelayMs { get; set; } = 5000;
-        public int MaxRetryAttempts { get; set; } = 3;
-        public int FileStableSeconds { get; set; } = 2;
-        public int BatchSize { get; set; } = 20;
-        public string S3UrlServerEndpoint { get; set; } = "http://localhost:5277";
-        public string CustomerId { get; set; } = "1";
-        public string LineId { get; set; } = "1";
-        public string NamedPipeName { get; set; } = "ImageDealerPipe";
-        public bool EnableNamedPipeSecurity { get; set; } = false;
+        public string BasePath { get; set; }
+        public string IncomingFolder { get; set; }
+        public string ProcessingFolder { get; set; }
+        public string CompressedFolder { get; set; }
+        public string FailedFolder { get; set; }
+        public int CompressionQuality { get; set; }
+        public double[]? TransparencyBackground { get; set; }
+        public int MaxConcurrentCompressions { get; set; }
+        public int MaxConcurrentUploads { get; set; }
+        public int ProcessingIntervalMs { get; set; }
+        public int UploadRetryDelayMs { get; set; }
+        public int MaxRetryAttempts { get; set; }
+        public int FileStableSeconds { get; set; }
+        public int BatchSize { get; set; }
+        public string S3UrlServerEndpoint { get; set; }
+        public string CustomerId { get; set; }
+        public string LineId { get; set; }
+        public string NamedPipeName { get; set; }
+        public bool EnableNamedPipeSecurity { get; set; }
         public string? NamedPipeAuthToken { get; set; }
         public string[]? AllowedPipeUserSids { get; set; }
     }

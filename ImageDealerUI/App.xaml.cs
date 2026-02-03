@@ -1,5 +1,4 @@
-﻿using ImageDealerUI.Logging;
-using ImageDealerUI.Services;
+﻿using ImageDealerUI.Services;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -31,25 +30,12 @@ namespace ImageDealerUI
                     lb.SetMinimumLevel(LogLevel.Debug);
                     lb.AddConsole();
                     lb.AddDebug();
-
-                    lb.AddProvider(
-                        new FileLoggerProvider(
-                            "logs/wpf.log",
-                            LogLevel.Information
-                        )
-                    );
                 })
                 .ConfigureServices((context, services) =>
                 {
                     var config = context.Configuration;
                     var pipeName = config.GetSection("ImageDealer").GetValue<string>("NamedPipeName") ?? "ImageDealerPipe";
                     var timeout = config.GetSection("ImageDealer").GetValue<int>("ConnectTimeoutMs", 5000);
-
-                    services.AddSingleton<NamedPipeClient>(sp =>
-                    {
-                        var logger = sp.GetRequiredService<ILogger<NamedPipeClient>>();
-                        return new NamedPipeClient(pipeName, timeout, logger);
-                    });
 
                     services.AddSingleton<MainWindow>();
                 })
