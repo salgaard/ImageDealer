@@ -1,5 +1,4 @@
 ﻿using System;
-using System.IO;
 using System.IO.Pipes;
 using System.Security.Principal;
 using System.Threading;
@@ -23,8 +22,7 @@ namespace ImageDealerUI.Services
         private CancellationTokenSource? _cts;
         private Task? _backgroundTask;
 
-        public event Func<string, Task>? OnServerPush;
-        public event Func<string, Task>? OnServerResponse;
+        public event Func<string, bool, Task>? OnMessage;
 
         private int GetRetryDelay(int failures) => Math.Min(_reconnectDelayMs * (1 << Math.Min(failures, 6)), 30000);
 
@@ -145,9 +143,7 @@ namespace ImageDealerUI.Services
             try
             {
                 await foreach (var cmd in _commandQueue.Reader.ReadAllAsync(ct))
-                {
                     await ss.WriteStringAsync(cmd.Command, ct);
-                }
             }
             catch { }
         }
@@ -156,25 +152,15 @@ namespace ImageDealerUI.Services
         {
             try
             {
-                await foreach (var message in _inbound.Reader.ReadAllAsync(ct))
+                await foreach (var raw in _inbound.Reader.ReadAllAsync(ct))
                 {
-                    var pipeMessage = PipeProtocol.Deserialize(message);
+                    var (payload, isPush) = PipeProtocol.Parse(raw);
 
-                    switch (pipeMessage)
-                    {
-                        case PushMessage push:
-                            if (OnServerPush != null)
-                                await OnServerPush(push.Payload);
-                            break;
-
-                        case ResponseMessage response:
-                            if (OnServerResponse != null)
-                                await OnServerResponse(response.Payload);
-                            break;
-                    }
+                    if (OnMessage != null)
+                        await OnMessage(payload, isPush);
                 }
             }
-            catch { /* ignore for now */ }
+            catch { /* connection dropped */ }
         }
     }
 

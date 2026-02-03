@@ -52,25 +52,20 @@ namespace ImageDealer.Services.BackgroundServices
 
                     var readTask = RunReadLoopAsync(ss, stoppingToken);
                     var writeTask = RunWriteLoopAsync(ss, stoppingToken);
-                    await PushStatusAsync(ss, stoppingToken);
 
-                    await foreach (var commandRaw in _commandQueue.Reader.ReadAllAsync(stoppingToken))
+                    await PushStatusAsync(stoppingToken);
+
+                    await foreach (var command in _commandQueue.Reader.ReadAllAsync(stoppingToken))
                     {
-                        _logger.LogInformation("Command: {Command}", commandRaw);
+                        _logger.LogInformation("Command: {Command}", command);
 
-                        var command = new CommandMessage(commandRaw);
-                        var response = await ProcessCommandAsync(command);
-                        await _outbound.Writer.WriteAsync(PipeProtocol.Serialize(response), stoppingToken);
-
-                        if (command.Command.Equals("start-auto", StringComparison.OrdinalIgnoreCase) ||
-                            command.Command.Equals("stop-auto", StringComparison.OrdinalIgnoreCase))
-                        {
-                            await PushStatusAsync(ss, stoppingToken);
-                        }
+                        var responsePayload = await ProcessCommandAsync(command, stoppingToken);
+                        if (responsePayload != null)
+                            await _outbound.Writer.WriteAsync(responsePayload, stoppingToken);
                     }
 
-                    await Task.WhenAll(readTask, writeTask);
                     _outbound.Writer.TryComplete();
+                    await Task.WhenAll(readTask, writeTask);
                     _logger.LogInformation("Client disconnected");
                 }
                 catch (OperationCanceledException)
@@ -92,9 +87,7 @@ namespace ImageDealer.Services.BackgroundServices
         {
             try
             {
-                string payload = PipeProtocol.Serialize(new PushMessage(GetStatusJson()));
-
-                await _outbound.Writer.WriteAsync(payload, ct);
+                await _outbound.Writer.WriteAsync(PipeProtocol.Push(GetStatusJson()), ct);
             }
             catch (Exception ex)
             {
@@ -103,13 +96,13 @@ namespace ImageDealer.Services.BackgroundServices
         }
 
         private static int GetRetryDelay(int failures) =>
-            Math.Min(1000 * (1 << Math.Min(failures, 6)), 30000); // exponential backoff
+            Math.Min(1000 * (1 << Math.Min(failures, 6)), 30000);
 
         private async Task RunReadLoopAsync(StreamString ss, CancellationToken ct)
         {
             try
             {
-                while (!ct.IsCancellationRequested && ss != null)
+                while (!ct.IsCancellationRequested)
                 {
                     var cmd = await ss.ReadStringAsync(ct);
                     if (string.IsNullOrWhiteSpace(cmd)) break;
@@ -130,52 +123,49 @@ namespace ImageDealer.Services.BackgroundServices
             catch (IOException) { }
         }
 
-        private async Task PushStatusAsync(StreamString ss, CancellationToken ct)
+        private async Task PushStatusAsync(CancellationToken ct)
         {
-            string payload = PipeProtocol.Serialize(new PushMessage(GetStatusJson()));
-            await _outbound.Writer.WriteAsync(payload, ct);
+            await _outbound.Writer.WriteAsync(PipeProtocol.Push(GetStatusJson()), ct);
         }
 
-        private Task<ResponseMessage> ProcessCommandAsync(CommandMessage command)
+        private async Task<string?> ProcessCommandAsync(string command, CancellationToken ct)
         {
             try
             {
-                return command.Command.ToLowerInvariant() switch
+                switch (command.ToLowerInvariant())
                 {
-                    "status" => Task.FromResult(new ResponseMessage(GetStatusJson())),
-                    "start-auto" => StartAuto(),
-                    "stop-auto" => StopAuto(),
-                    _ => Task.FromResult(new ResponseMessage(
-                        JsonSerializer.Serialize(new { Success = false, Message = $"Unknown command: {command.Command}" },
-                        JsonSerializationOptions.Default)))
-                };
+                    case "status":
+                        return GetStatusJson();
+
+                    case "start-auto":
+                        _processingController.StartAuto();
+                        await PushStatusAsync(ct);
+                        return null;
+
+                    case "stop-auto":
+                        _processingController.StopAuto();
+                        await PushStatusAsync(ct);
+                        return null;
+
+                    default:
+                        return JsonSerializer.Serialize(
+                            new { Success = false, Message = $"Unknown command: {command}" },
+                            JsonSerializationOptions.Default);
+                }
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Command error: {Command}", command.Command);
-                return Task.FromResult(new ResponseMessage(
-                    JsonSerializer.Serialize(new { Success = false, Message = ex.Message }, JsonSerializationOptions.Default)));
+                _logger.LogError(ex, "Command error: {Command}", command);
+                return JsonSerializer.Serialize(
+                    new { Success = false, Message = ex.Message },
+                    JsonSerializationOptions.Default);
             }
-        }
-
-        private Task<ResponseMessage> StartAuto()
-        {
-            _processingController.StartAuto();
-            var msg = JsonSerializer.Serialize(new { Success = true, Message = "Auto processing started" }, JsonSerializationOptions.Default);
-            return Task.FromResult(new ResponseMessage(msg));
-        }
-
-        private Task<ResponseMessage> StopAuto()
-        {
-            _processingController.StopAuto();
-            var msg = JsonSerializer.Serialize(new { Success = true, Message = "Auto processing stopped" }, JsonSerializationOptions.Default);
-            return Task.FromResult(new ResponseMessage(msg));
         }
 
         private string GetStatusJson()
         {
             var basePath = _options.BasePath;
-            string[] imageExtensions = { ".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif" };
+            string[] imageExtensions = { ".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif", ".jxl" };
 
             string[] GetFiles(string folder)
             {

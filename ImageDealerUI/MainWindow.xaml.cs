@@ -7,7 +7,6 @@ using System.Threading.Tasks;
 using System.Windows;
 using ImageDealerUI.Services;
 using Microsoft.Extensions.Logging;
-using Shared;
 
 namespace ImageDealerUI
 {
@@ -34,8 +33,7 @@ namespace ImageDealerUI
             CompressedList.ItemsSource = _compressedFiles;
             FailedList.ItemsSource = _failedFiles;
 
-            _pipeClient.OnServerPush += HandleServerPushAsync;
-            _pipeClient.OnServerResponse += HandleServerResponseAsync;
+            _pipeClient.OnMessage += HandleMessageAsync;
             StatusText.Text = "Connecting to server…";
             _pipeClient.Start();
         }
@@ -69,37 +67,16 @@ namespace ImageDealerUI
             }
         }
 
-        private async Task HandleServerPushAsync(string raw)
+        private async Task HandleMessageAsync(string payload, bool isPush)
         {
             try
             {
-                var message = PipeProtocol.Deserialize(raw);
-                if (message is PushMessage push)
-                {
-                    var parsedData = ParseStatus(push.Payload);
-                    await Dispatcher.InvokeAsync(() => ApplyParsedDataToUI(parsedData));
-                }
+                var data = ParseStatus(payload);
+                await Dispatcher.InvokeAsync(() => ApplyParsedDataToUI(data));
             }
             catch (Exception ex)
             {
-                _logger?.LogError(ex, "Error handling server push");
-            }
-        }
-
-        private async Task HandleServerResponseAsync(string raw)
-        {
-            try
-            {
-                var message = PipeProtocol.Deserialize(raw);
-                if (message is ResponseMessage response)
-                {
-                    var parsedData = ParseStatus(response.Payload);
-                    await Dispatcher.InvokeAsync(() => ApplyParsedDataToUI(parsedData));
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger?.LogError(ex, "Error handling server push");
+                _logger?.LogError(ex, "Error handling server message (isPush: {IsPush})", isPush);
             }
         }
 
@@ -118,8 +95,8 @@ namespace ImageDealerUI
                     return;
                 }
 
-                var parsedData = ParseStatus(responseRaw);
-                await Dispatcher.InvokeAsync(() => ApplyParsedDataToUI(parsedData));
+                var data = ParseStatus(responseRaw);
+                await Dispatcher.InvokeAsync(() => ApplyParsedDataToUI(data));
             }
             catch (Exception ex)
             {
@@ -202,14 +179,10 @@ namespace ImageDealerUI
 
         protected override async void OnClosed(EventArgs e)
         {
-            _pipeClient.OnServerPush -= HandleServerPushAsync;
+            _pipeClient.OnMessage -= HandleMessageAsync;
             _cts.Cancel();
 
-            try
-            {
-                await _pipeClient.StopAsync();
-            }
-            catch { /* ignore */ }
+            try { await _pipeClient.StopAsync(); } catch { /* ignore */ }
 
             _cts.Dispose();
             base.OnClosed(e);

@@ -82,6 +82,28 @@ public sealed class FileProcessorService : IFileProcessorService
         return (DateTime.UtcNow - file.LastWriteTimeUtc) > minAge;
     }
 
+    private static async Task<bool> TryMoveFileAsync(
+        string source,
+        string destination,
+        CancellationToken ct,
+        int maxAttempts = 5,
+        int delayMs = 200)
+    {
+        for (int i = 0; i < maxAttempts; i++)
+        {
+            try
+            {
+                File.Move(source, destination, overwrite: true);
+                return true;
+            }
+            catch (IOException) when (i < maxAttempts - 1)
+            {
+                await Task.Delay(delayMs * (i + 1), ct);
+            }
+        }
+        return false;
+    }
+
     public async Task ProcessBatchAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
@@ -113,7 +135,7 @@ public sealed class FileProcessorService : IFileProcessorService
 
                     File.Move(fileInfo.FullName, processingFilePath, overwrite: true);
                     _logger.LogDebug("Moved {FileName} to processing", originalFileName);
-                    await NamedPipeServer.PushStatusUpdateAsync(ct).ConfigureAwait(false);
+                    await NamedPipeServer.PushStatusUpdateAsync(ct);
                     await _compressionSemaphore.WaitAsync(ct);
                     try
                     {
@@ -151,7 +173,7 @@ public sealed class FileProcessorService : IFileProcessorService
                 }
                 finally
                 {
-                    await NamedPipeServer.PushStatusUpdateAsync(ct).ConfigureAwait(false);
+                    await NamedPipeServer.PushStatusUpdateAsync(ct);
                 }
             });
 
@@ -210,7 +232,7 @@ public sealed class FileProcessorService : IFileProcessorService
                 }
                 finally
                 {
-                    await NamedPipeServer.PushStatusUpdateAsync(ct).ConfigureAwait(false);
+                    await NamedPipeServer.PushStatusUpdateAsync(ct);
                     _uploadSemaphore.Release();
                 }
             });
@@ -271,9 +293,14 @@ public sealed class FileProcessorService : IFileProcessorService
                     if (!fileInfo.Exists)
                         return;
 
-                    File.Move(fileInfo.FullName, processingFilePath, overwrite: true);
+                    if (!await TryMoveFileAsync(fileInfo.FullName, processingFilePath, ct))
+                    {
+                        _logger.LogWarning("Could not move {File} to processing after retries, skipping", originalFileName);
+                        return;
+                    }
+
                     var tasks = new List<Task<CompressionResult?>>();
-                    await NamedPipeServer.PushStatusUpdateAsync(ct).ConfigureAwait(false);
+                    await NamedPipeServer.PushStatusUpdateAsync(ct);
                     var jpegDest = Path.Combine(compressedPath, $"{baseFileName}_jpeg.jpg");
                     tasks.Add(
                         RunCompressionAsync(
@@ -387,7 +414,7 @@ public sealed class FileProcessorService : IFileProcessorService
                 }
                 finally
                 {
-                    await NamedPipeServer.PushStatusUpdateAsync(ct).ConfigureAwait(false);
+                    await NamedPipeServer.PushStatusUpdateAsync(ct);
                 }
             });
 
@@ -463,7 +490,7 @@ public sealed class FileProcessorService : IFileProcessorService
         }
         finally
         {
-            await NamedPipeServer.PushStatusUpdateAsync(ct).ConfigureAwait(false);
+            await NamedPipeServer.PushStatusUpdateAsync(ct);
             _compressionSemaphore.Release();
         }
     }

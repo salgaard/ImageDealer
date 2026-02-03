@@ -183,7 +183,7 @@ namespace ImageDealer.Services
                     (modular ? "-modular 1 " : "") +
                     $"\"{destinationPath}\"";
 
-                using var process = StartFfmpeg(ffArgs, out var ffmpegError);
+                using var process = StartFfmpeg(ffArgs);
 
                 using (cancellationToken.Register(() =>
                 {
@@ -195,6 +195,7 @@ namespace ImageDealer.Services
 
                 if (process.ExitCode != 0)
                 {
+                    var ffmpegError = await process.StandardError.ReadToEndAsync();
                     _logger.LogError(
                         "FFmpeg lossy JPEG-XL failed (d={Distance}, e={Effort}, modular={Modular}): {Error}",
                         distance, effort, modular, ffmpegError);
@@ -253,7 +254,7 @@ namespace ImageDealer.Services
                     $"-modular 1 " +
                     $"\"{destinationPath}\"";
 
-                using var process = StartFfmpeg(ffArgs, out var ffmpegError);
+                using var process = StartFfmpeg(ffArgs);
 
                 using (cancellationToken.Register(() =>
                 {
@@ -265,6 +266,7 @@ namespace ImageDealer.Services
 
                 if (process.ExitCode != 0)
                 {
+                    var ffmpegError = await process.StandardError.ReadToEndAsync();
                     _logger.LogError(
                         "FFmpeg lossless JPEG-XL failed (e={Effort}): {Error}",
                         effort, ffmpegError);
@@ -290,10 +292,8 @@ namespace ImageDealer.Services
             }
         }
 
-        private static Process StartFfmpeg(string arguments, out string? stderr)
+        private static Process StartFfmpeg(string arguments)
         {
-            string? localStderr = null;
-
             var process = new Process
             {
                 StartInfo = new ProcessStartInfo
@@ -303,20 +303,10 @@ namespace ImageDealer.Services
                     RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true
-                },
-                EnableRaisingEvents = true
-            };
-
-            process.ErrorDataReceived += (_, e) =>
-            {
-                if (!string.IsNullOrWhiteSpace(e.Data))
-                    localStderr += e.Data + Environment.NewLine;
+                }
             };
 
             process.Start();
-            process.BeginErrorReadLine();
-
-            stderr = localStderr;
             return process;
         }
 
