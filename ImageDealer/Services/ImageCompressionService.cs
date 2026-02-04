@@ -185,6 +185,9 @@ namespace ImageDealer.Services
 
                 using var process = StartFfmpeg(ffArgs);
 
+                var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+                var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+
                 using (cancellationToken.Register(() =>
                 {
                     try { if (!process.HasExited) process.Kill(); } catch { }
@@ -193,12 +196,15 @@ namespace ImageDealer.Services
                     await process.WaitForExitAsync(cancellationToken);
                 }
 
+                var ffmpegError = await stderrTask;
+                var ffmpegOut = await stdoutTask;
+
                 if (process.ExitCode != 0)
                 {
-                    var ffmpegError = await process.StandardError.ReadToEndAsync();
-                    _logger.LogError(
-                        "FFmpeg lossy JPEG-XL failed (d={Distance}, e={Effort}, modular={Modular}): {Error}",
-                        distance, effort, modular, ffmpegError);
+                    _logger.LogError("FFmpeg lossy JPEG-XL failed (e={Effort}): {Error}",
+                        effort, ffmpegOut);
+                    _logger.LogError("FFmpeg lossy JPEG-XL failed (e={Effort}): {Error}",
+                        effort, ffmpegError);
                     return false;
                 }
 
@@ -256,6 +262,9 @@ namespace ImageDealer.Services
 
                 using var process = StartFfmpeg(ffArgs);
 
+                var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+                var stdoutTask = process.StandardOutput.ReadToEndAsync(cancellationToken);
+
                 using (cancellationToken.Register(() =>
                 {
                     try { if (!process.HasExited) process.Kill(); } catch { }
@@ -264,11 +273,14 @@ namespace ImageDealer.Services
                     await process.WaitForExitAsync(cancellationToken);
                 }
 
+                var ffmpegError = await stderrTask;
+                var ffmpegOut = await stdoutTask;
+
                 if (process.ExitCode != 0)
                 {
-                    var ffmpegError = await process.StandardError.ReadToEndAsync();
-                    _logger.LogError(
-                        "FFmpeg lossless JPEG-XL failed (e={Effort}): {Error}",
+                    _logger.LogError("FFmpeg lossless JPEG-XL failed (e={Effort}): {Error}",
+                        effort, ffmpegOut);
+                    _logger.LogError("FFmpeg lossless JPEG-XL failed (e={Effort}): {Error}",
                         effort, ffmpegError);
                     return false;
                 }
@@ -302,7 +314,8 @@ namespace ImageDealer.Services
                     Arguments = arguments,
                     RedirectStandardError = true,
                     UseShellExecute = false,
-                    CreateNoWindow = true
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true
                 }
             };
 

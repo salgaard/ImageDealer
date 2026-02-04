@@ -19,7 +19,7 @@ namespace ImageDealer.Services
         private readonly NamedPipeServer _pipeServer;
         private readonly SemaphoreSlim _signal = new(0);
         private FileSystemWatcher? _watcher;
-        private bool filesAvailable = false;
+        private bool filesAvailable = true;
 
         public ImageDealerBackgroundService(
             ILogger<ImageDealerBackgroundService> logger,
@@ -68,8 +68,8 @@ namespace ImageDealer.Services
                         }
 
                         // Use production or test processing method
-                        // await _fileProcessor.ProcessBatchAsync(batch, stoppingToken);
-                        await _fileProcessor.ProcessBatchWithAllFormatsTestAsync(batch, stoppingToken);
+                        await _fileProcessor.ProcessBatchAsync(batch, stoppingToken);
+                        //await _fileProcessor.ProcessBatchWithAllFormatsTestAsync(batch, stoppingToken);
 
                         await Task.Delay(500, stoppingToken);
                     }
@@ -98,11 +98,10 @@ namespace ImageDealer.Services
                 NotifyFilter =
                     NotifyFilters.FileName |
                     NotifyFilters.Size |
-                    NotifyFilters.LastWrite
+                    NotifyFilters.LastWrite 
             };
 
             _watcher.Created += (_, __) => Signal();
-            _watcher.Changed += (_, __) => Signal();
         }
 
         private void Signal()
