@@ -1,4 +1,4 @@
-namespace S3UrlServer.DTO
+namespace S3UrlServer.Models
 {
     public class UploadUrlRequest
     {

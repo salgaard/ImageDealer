@@ -10,17 +10,19 @@ namespace ImageDealer.Services
 
     public sealed class S3UploadService : IS3UploadService
     {
+        private readonly IKeycloakTokenCache _tokenCache;
         private readonly HttpClient _httpClient;
         private readonly ImageDealerOptions _options;
         private readonly ILogger<S3UploadService> _logger;
         private S3PresignedPost? _cachedPresignedPost;
         private DateTime _presignedPostExpiresAt = DateTime.MinValue;
 
-        public S3UploadService(HttpClient httpClient, ImageDealerOptions options, ILogger<S3UploadService> logger)
+        public S3UploadService(HttpClient httpClient, ImageDealerOptions options, ILogger<S3UploadService> logger, IKeycloakTokenCache tokenCache)
         {
             _httpClient = httpClient;
             _options = options;
             _logger = logger;
+            _tokenCache = tokenCache;
         }
 
         private async Task<S3PresignedPost?> GetPresignedPostAsync(CancellationToken cancellationToken)
@@ -32,6 +34,8 @@ namespace ImageDealer.Services
 
             try
             {
+                var token = _tokenCache.GetAccessTokenAsync(cancellationToken);
+
                 var request = new
                 {
                     CustomerId = _options.CustomerId,
@@ -113,7 +117,7 @@ namespace ImageDealer.Services
 
                 if (response.IsSuccessStatusCode)
                 {
-                    _logger.LogInformation("Successfully uploaded {FileName} to S3", fileName);
+                    _logger.LogDebug("Successfully uploaded {FileName} to S3", fileName);
                     return true;
                 }
                 else

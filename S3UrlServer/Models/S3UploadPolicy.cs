@@ -1,4 +1,4 @@
-﻿namespace S3UrlServer.DTO
+﻿namespace S3UrlServer.Models
 {
     public sealed class S3PresignedPost
     {

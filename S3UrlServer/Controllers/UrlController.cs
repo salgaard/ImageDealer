@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
-using S3UrlServer.DTO;
+using S3UrlServer.Models;
 using S3UrlServer.Services;
 
 [Route("api/[controller]")]

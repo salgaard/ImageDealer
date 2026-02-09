@@ -1,0 +1,111 @@
+﻿using Microsoft.Extensions.Options;
+using ImageDealer.Models.Keycloak;
+using System.Text.Json;
+using Options = ImageDealer.Models.Keycloak.Options;
+using ImageDealer.Models;
+
+namespace ImageDealer.Services
+{
+    public interface IKeycloakService
+    {
+        Task<TokenResponse> AuthenticateAsync(string username, string password, CancellationToken cancellationToken = default);
+        Task<TokenResponse> RefreshTokenAsync(string refreshToken, CancellationToken cancellationToken = default);
+    }
+
+    public class KeycloakService : IKeycloakService
+    {
+        private readonly IHttpClientFactory _httpClientFactory;
+        private readonly IOptions<Options> _options;
+        private readonly ILogger<KeycloakService> _logger;
+
+        public KeycloakService(
+            IHttpClientFactory httpClientFactory,
+            IOptions<Options> options,
+            ILogger<KeycloakService> logger)
+        {
+            _httpClientFactory = httpClientFactory;
+            _options = options;
+            _logger = logger;
+        }
+
+        public async Task<TokenResponse> AuthenticateAsync(
+            string username,
+            string password,
+            CancellationToken cancellationToken = default)
+        {
+            var client = _httpClientFactory.CreateClient();
+
+            var formData = new Dictionary<string, string>
+            {
+                { "grant_type", "password" },
+                { "client_id", _options.Value.ClientId },
+                { "username", username },
+                { "password", password }
+            };
+
+            var response = await client.PostAsync(
+                _options.Value.TokenEndpoint,
+                new FormUrlEncodedContent(formData),
+                cancellationToken);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var errorContent = await response.Content.ReadAsStringAsync(cancellationToken);
+                _logger.LogError("Keycloak authentication failed: {StatusCode} - {Error}",
+                    response.StatusCode, errorContent);
+                throw new HttpRequestException(
+                    $"Authentication failed: {response.StatusCode}");
+            }
+
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            var token = JsonSerializer.Deserialize<TokenResponse>(responseBody);
+
+            if (token == null || string.IsNullOrEmpty(token.AccessToken))
+            {
+                throw new InvalidOperationException("Invalid token received from Keycloak");
+            }
+
+            _logger.LogInformation("User {Username} authenticated successfully", username);
+            return token;
+        }
+
+        public async Task<TokenResponse> RefreshTokenAsync(
+            string refreshToken,
+            CancellationToken cancellationToken = default)
+        {
+            var client = _httpClientFactory.CreateClient();
+
+            var formData = new Dictionary<string, string>
+        {
+            { "grant_type", "refresh_token" },
+            { "client_id", _options.Value.ClientId },
+            { "refresh_token", refreshToken }
+        };
+
+            var response = await client.PostAsync(
+                _options.Value.TokenEndpoint,
+                new FormUrlEncodedContent(formData),
+                cancellationToken);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var errorContent = await response.Content.ReadAsStringAsync(cancellationToken);
+                _logger.LogError("Token refresh failed: {StatusCode} - {Error}",
+                    response.StatusCode, errorContent);
+                throw new HttpRequestException(
+                    $"Token refresh failed: {response.StatusCode}");
+            }
+
+            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            var token = JsonSerializer.Deserialize<TokenResponse>(responseBody);
+
+            if (token == null || string.IsNullOrEmpty(token.AccessToken))
+            {
+                throw new InvalidOperationException("Invalid token received from Keycloak");
+            }
+
+            _logger.LogInformation("Token refreshed successfully");
+            return token;
+        }
+    }
+}

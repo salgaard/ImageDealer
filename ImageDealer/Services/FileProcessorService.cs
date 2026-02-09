@@ -10,7 +10,6 @@ namespace ImageDealer.Services;
 
 public interface IFileProcessorService
 {
-    NamedPipeServer NamedPipeServer { get; set; }
     void InitializeFolders();
     IReadOnlyList<FileInfo> GetNextBatch(int batchSize);
     Task ProcessBatchAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken);
@@ -26,23 +25,25 @@ public sealed class FileProcessorService : IFileProcessorService
     private readonly SemaphoreSlim _compressionSemaphore;
     private readonly SemaphoreSlim _uploadSemaphore;
     private readonly FileLogger _performanceLogger;
-    public NamedPipeServer NamedPipeServer { get; set; }
+    private readonly StatusUpdateNotifier _statusNotifier;
 
     public FileProcessorService(
         ImageDealerOptions options,
         IImageCompressionService compressionService,
         IS3UploadService uploadService,
         ILogger<FileProcessorService> logger,
-        FileLogger performanceLogger)
+        FileLogger performanceLogger,
+        StatusUpdateNotifier statusUpdateNotifier)
     {
         _options = options;
         _compressionService = compressionService;
         _uploadService = uploadService;
         _logger = logger;
 
-        _compressionSemaphore = new SemaphoreSlim(options.MaxConcurrentCompressions);
-        _uploadSemaphore = new SemaphoreSlim(options.MaxConcurrentUploads);
+        _compressionSemaphore = new SemaphoreSlim(options.MaxConcurrentCompressions, options.MaxConcurrentCompressions);
+        _uploadSemaphore = new SemaphoreSlim(options.MaxConcurrentUploads, options.MaxConcurrentUploads);
         _performanceLogger = performanceLogger;
+        _statusNotifier = statusUpdateNotifier;
     }
 
     public void InitializeFolders()
@@ -106,13 +107,14 @@ public sealed class FileProcessorService : IFileProcessorService
 
     public async Task ProcessBatchAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken)
     {
+        
         var sw = Stopwatch.StartNew();
         var compressedFiles = new ConcurrentBag<(string FileName, string CompressedPath)>();
 
         var maxParallelism = Math.Min(batch.Count, _options.MaxConcurrentCompressions);
 
         var compressedExtension = ".jpg";
-
+        _logger.LogDebug($"Starting compression of {batch.Count} files to {compressedExtension} with parallelism {maxParallelism}.");
         await Parallel.ForEachAsync(
             batch,
             new ParallelOptions { MaxDegreeOfParallelism = maxParallelism, CancellationToken = cancellationToken },
@@ -135,7 +137,7 @@ public sealed class FileProcessorService : IFileProcessorService
 
                     File.Move(fileInfo.FullName, processingFilePath, overwrite: true);
                     _logger.LogDebug("Moved {FileName} to processing", originalFileName);
-                    await NamedPipeServer.PushStatusUpdateAsync(ct);
+                    _statusNotifier.RequestStatusUpdateIfNeeded();
                     await _compressionSemaphore.WaitAsync(ct);
                     try
                     {
@@ -173,7 +175,7 @@ public sealed class FileProcessorService : IFileProcessorService
                 }
                 finally
                 {
-                    await NamedPipeServer.PushStatusUpdateAsync(ct);
+                    _statusNotifier.RequestStatusUpdateIfNeeded();
                 }
             });
 
@@ -182,6 +184,7 @@ public sealed class FileProcessorService : IFileProcessorService
 
         var uploadParallelism = Math.Min(compressedFiles.Count, _options.MaxConcurrentUploads);
 
+        _logger.LogDebug($"Starting upload of {compressedFiles.Count} compressed images with parallelism {uploadParallelism}.");
         await Parallel.ForEachAsync(
             compressedFiles,
             new ParallelOptions { MaxDegreeOfParallelism = uploadParallelism, CancellationToken = cancellationToken },
@@ -219,7 +222,7 @@ public sealed class FileProcessorService : IFileProcessorService
                     if (uploadSuccess)
                     {
                         File.Delete(compressedFilePath);
-                        _logger.LogInformation("Successfully processed and uploaded {FileName}", fileName);
+                        _logger.LogDebug("Successfully processed and uploaded {FileName}", fileName);
                     }
                     else
                     {
@@ -232,7 +235,7 @@ public sealed class FileProcessorService : IFileProcessorService
                 }
                 finally
                 {
-                    await NamedPipeServer.PushStatusUpdateAsync(ct);
+                    _statusNotifier.RequestStatusUpdateIfNeeded();
                     _uploadSemaphore.Release();
                 }
             });
@@ -300,7 +303,7 @@ public sealed class FileProcessorService : IFileProcessorService
                     }
 
                     var tasks = new List<Task<CompressionResult?>>();
-                    await NamedPipeServer.PushStatusUpdateAsync(ct);
+                    _statusNotifier.RequestStatusUpdateIfNeeded();
                     var jpegDest = Path.Combine(compressedPath, $"{baseFileName}_jpeg.jpg");
                     tasks.Add(
                         RunCompressionAsync(
@@ -414,7 +417,7 @@ public sealed class FileProcessorService : IFileProcessorService
                 }
                 finally
                 {
-                    await NamedPipeServer.PushStatusUpdateAsync(ct);
+                    _statusNotifier.RequestStatusUpdateIfNeeded();
                 }
             });
 
@@ -490,7 +493,7 @@ public sealed class FileProcessorService : IFileProcessorService
         }
         finally
         {
-            await NamedPipeServer.PushStatusUpdateAsync(ct);
+            _statusNotifier.RequestStatusUpdateIfNeeded();
             _compressionSemaphore.Release();
         }
     }

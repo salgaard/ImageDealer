@@ -12,66 +12,86 @@ namespace ImageDealer.Services
 {
     public class ImageDealerBackgroundService : BackgroundService
     {
+        private readonly IHostApplicationLifetime _lifetime;
         private readonly ILogger<ImageDealerBackgroundService> _logger;
         private readonly IFileProcessorService _fileProcessor;
         private readonly ImageDealerOptions _options;
         private readonly ProcessingControllerService _processingController;
-        private readonly NamedPipeServer _pipeServer;
-        private readonly SemaphoreSlim _signal = new(0);
+        private readonly StatusUpdateNotifier _statusNotifier;
+        private readonly SemaphoreSlim _signal = new(1, 1);
         private FileSystemWatcher? _watcher;
-        private bool filesAvailable = true;
 
         public ImageDealerBackgroundService(
             ILogger<ImageDealerBackgroundService> logger,
             IFileProcessorService fileProcessor,
             ImageDealerOptions options,
             ProcessingControllerService processingController,
-            NamedPipeServer pipeServer)
+            IHostApplicationLifetime lifetime,
+            StatusUpdateNotifier statusNotifier)
         {
             _logger = logger;
             _fileProcessor = fileProcessor;
-            _fileProcessor.NamedPipeServer = pipeServer;
             _options = options;
             _processingController = processingController;
-            _pipeServer = pipeServer;
+            _lifetime = lifetime;
+            _statusNotifier = statusNotifier;
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
             _logger.LogInformation("ImageDealer background service starting");
-            _fileProcessor.InitializeFolders();
-            StartWatcher();
 
-            _signal.Release();
+            Task signalWaitTask = _signal.WaitAsync(stoppingToken);
+            Task? autoWaitTask = null;
 
             while (!stoppingToken.IsCancellationRequested)
             {
                 try
                 {
-                    await Task.WhenAny(
-                        _signal.WaitAsync(stoppingToken),
-                        Task.Delay(TimeSpan.FromMinutes(5), stoppingToken)
-                    );
+                    if (signalWaitTask.IsCompleted)
+                    {
+                        signalWaitTask = _signal.WaitAsync(stoppingToken);
+                    }
 
-                    await _pipeServer.PushStatusUpdateAsync(stoppingToken);
+                    var waitTasks = new List<Task>
+                    {
+                        signalWaitTask,
+                        Task.Delay(TimeSpan.FromMinutes(5), stoppingToken)
+                    };
+
+                    if (!_processingController.IsAutoEnabled)
+                    {
+                        if (autoWaitTask == null || autoWaitTask.IsCompleted)
+                        {
+                            autoWaitTask = _processingController.WaitForAutoEnabledAsync(stoppingToken);
+                        }
+
+                        waitTasks.Add(autoWaitTask);
+                    }
+                    else
+                    {
+                        autoWaitTask = null;
+                    }
+
+                    await Task.WhenAny(waitTasks);
+
+                    _statusNotifier.RequestStatusUpdate();
 
                     if (!_processingController.IsAutoEnabled)
                         continue;
 
-                    while (filesAvailable)
+                    var nextBatch = _fileProcessor.GetNextBatch(_options.BatchSize);
+                    while (nextBatch.Any())
                     {
-                        var batch = _fileProcessor.GetNextBatch(_options.BatchSize);
-                        if (!batch.Any())
-                        {
-                            filesAvailable = false;
-                            continue;
-                        }
-
                         // Use production or test processing method
-                        await _fileProcessor.ProcessBatchAsync(batch, stoppingToken);
+                        await _fileProcessor.ProcessBatchAsync(nextBatch, stoppingToken);
                         //await _fileProcessor.ProcessBatchWithAllFormatsTestAsync(batch, stoppingToken);
 
+                        _statusNotifier.RequestStatusUpdate();
+
                         await Task.Delay(500, stoppingToken);
+
+                        nextBatch = _fileProcessor.GetNextBatch(_options.BatchSize);
                     }
                 }
                 catch (OperationCanceledException)
@@ -80,7 +100,7 @@ namespace ImageDealer.Services
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Error processing batch");
+                    _logger.LogError(ex, "Error in Image Background Service");
                 }
             }
 
@@ -95,25 +115,61 @@ namespace ImageDealer.Services
             {
                 EnableRaisingEvents = true,
                 IncludeSubdirectories = false,
-                NotifyFilter =
-                    NotifyFilters.FileName |
-                    NotifyFilters.Size |
-                    NotifyFilters.LastWrite 
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite,
+                InternalBufferSize = 64 * 1024
             };
 
-            _watcher.Created += (_, __) => Signal();
+            _watcher.Created += OnFileEvent;
+            _watcher.Changed += OnFileEvent;
+
+            _watcher.Error += (_, e) =>
+            {
+                _logger.LogError(e.GetException(), "FileSystemWatcher error");
+                Signal();
+            };
+        }
+
+        private void OnFileEvent(object sender, FileSystemEventArgs e)
+        {
+            Signal();
         }
 
         private void Signal()
         {
-            filesAvailable = true;
-            _signal.Release();
+            try
+            {
+                _signal.Release();
+            }
+            catch (SemaphoreFullException)
+            {
+                // Already signaled
+            }
+        }
+
+        public override Task StartAsync(CancellationToken cancellationToken)
+        {
+            _logger.LogInformation("Service is starting");
+
+            try
+            {
+                _fileProcessor.InitializeFolders();
+                StartWatcher();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogCritical(ex, "Failed to initialize service");
+                _lifetime.StopApplication();
+                throw;
+            }
+
+            return base.StartAsync(cancellationToken);
         }
 
         public override Task StopAsync(CancellationToken cancellationToken)
         {
             _watcher?.Dispose();
             _signal.Dispose();
+            _logger.LogInformation("Service is stopping");
             return base.StopAsync(cancellationToken);
         }
     }

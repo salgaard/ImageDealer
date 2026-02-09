@@ -1,4 +1,5 @@
 ﻿using ImageDealer.Models;
+using Microsoft.Extensions.FileSystemGlobbing;
 using Microsoft.Extensions.Logging;
 using Shared;
 using System;
@@ -9,23 +10,30 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using static NetVips.Enums;
 
 namespace ImageDealer.Services.BackgroundServices
 {
     public sealed class NamedPipeServer : BackgroundService
     {
+        private readonly IHostApplicationLifetime _lifetime;
         private readonly ImageDealerOptions _options;
         private readonly ProcessingControllerService _processingController;
         private readonly ILogger<NamedPipeServer> _logger;
-        private readonly Channel<string> _commandQueue = Channel.CreateUnbounded<string>();
-        private readonly Channel<string> _outbound =
-            Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+        private readonly StatusUpdateNotifier _statusNotifier;
 
-        public NamedPipeServer(ImageDealerOptions options, ProcessingControllerService controller, ILogger<NamedPipeServer> logger)
+        public NamedPipeServer(
+            ImageDealerOptions options,
+            ProcessingControllerService controller,
+            ILogger<NamedPipeServer> logger,
+            IHostApplicationLifetime lifetime,
+            StatusUpdateNotifier statusNotifier)
         {
             _options = options;
             _processingController = controller;
             _logger = logger;
+            _lifetime = lifetime;
+            _statusNotifier = statusNotifier;
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -34,6 +42,10 @@ namespace ImageDealer.Services.BackgroundServices
 
             while (!stoppingToken.IsCancellationRequested)
             {
+                var commandQueue = Channel.CreateUnbounded<string>();
+                var outbound = Channel.CreateUnbounded<string>(
+                    new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
+
                 using var pipe = new NamedPipeServerStream(
                     _options.NamedPipeName,
                     PipeDirection.InOut,
@@ -43,29 +55,56 @@ namespace ImageDealer.Services.BackgroundServices
 
                 try
                 {
-                    _logger.LogInformation("Waiting for client…");
+                    _logger.LogInformation("Waiting for client connection on pipe: {PipeName}", _options.NamedPipeName);
                     await pipe.WaitForConnectionAsync(stoppingToken);
                     _logger.LogInformation("Client connected");
 
                     failures = 0;
                     var ss = new StreamString(pipe);
 
-                    var readTask = RunReadLoopAsync(ss, stoppingToken);
-                    var writeTask = RunWriteLoopAsync(ss, stoppingToken);
-
-                    await PushStatusAsync(stoppingToken);
-
-                    await foreach (var command in _commandQueue.Reader.ReadAllAsync(stoppingToken))
+                    EventHandler<StatusUpdateEventArgs> statusHandler = async (_, _) =>
                     {
-                        _logger.LogInformation("Command: {Command}", command);
+                        try
+                        {
+                            await outbound.Writer.WriteAsync(
+                                PipeProtocol.Push(GetStatusJson()),
+                                stoppingToken);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(ex, "Failed to push status update to client");
+                        }
+                    };
 
-                        var responsePayload = await ProcessCommandAsync(command, stoppingToken);
-                        if (responsePayload != null)
-                            await _outbound.Writer.WriteAsync(responsePayload, stoppingToken);
+                    _statusNotifier.StatusUpdateRequested += statusHandler;
+
+                    try
+                    {
+                        var readTask = RunReadLoopAsync(ss, commandQueue, stoppingToken);
+                        var writeTask = RunWriteLoopAsync(ss, outbound, stoppingToken);
+
+                        // Send initial status
+                        await outbound.Writer.WriteAsync(PipeProtocol.Push(GetStatusJson()), stoppingToken);
+
+                        // Process commands
+                        await foreach (var command in commandQueue.Reader.ReadAllAsync(stoppingToken))
+                        {
+                            _logger.LogInformation("Processing command: {Command}", command);
+
+                            var responsePayload = await ProcessCommandAsync(command, stoppingToken);
+                            if (responsePayload != null)
+                                await outbound.Writer.WriteAsync(responsePayload, stoppingToken);
+                        }
+
+                        outbound.Writer.TryComplete();
+                        await Task.WhenAll(readTask, writeTask);
+                    }
+                    finally
+                    {
+                        // Always unsubscribe when client disconnects
+                        _statusNotifier.StatusUpdateRequested -= statusHandler;
                     }
 
-                    _outbound.Writer.TryComplete();
-                    await Task.WhenAll(readTask, writeTask);
                     _logger.LogInformation("Client disconnected");
                 }
                 catch (OperationCanceledException)
@@ -75,7 +114,7 @@ namespace ImageDealer.Services.BackgroundServices
                 catch (Exception ex)
                 {
                     failures++;
-                    _logger.LogWarning(ex, "Pipe server error, reconnecting...");
+                    _logger.LogWarning(ex, "Pipe server error (attempt {Failures}), reconnecting...", failures);
                     await Task.Delay(GetRetryDelay(failures), stoppingToken);
                 }
             }
@@ -83,22 +122,10 @@ namespace ImageDealer.Services.BackgroundServices
             _logger.LogInformation("NamedPipeServer stopped");
         }
 
-        public async Task PushStatusUpdateAsync(CancellationToken ct)
-        {
-            try
-            {
-                await _outbound.Writer.WriteAsync(PipeProtocol.Push(GetStatusJson()), ct);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to push status update");
-            }
-        }
-
         private static int GetRetryDelay(int failures) =>
             Math.Min(1000 * (1 << Math.Min(failures, 6)), 30000);
 
-        private async Task RunReadLoopAsync(StreamString ss, CancellationToken ct)
+        private async Task RunReadLoopAsync(StreamString ss, Channel<string> commandQueue, CancellationToken ct)
         {
             try
             {
@@ -106,26 +133,38 @@ namespace ImageDealer.Services.BackgroundServices
                 {
                     var cmd = await ss.ReadStringAsync(ct);
                     if (string.IsNullOrWhiteSpace(cmd)) break;
-                    await _commandQueue.Writer.WriteAsync(cmd, ct);
+                    await commandQueue.Writer.WriteAsync(cmd, ct);
                 }
             }
-            catch (IOException) { }
-            finally { _commandQueue.Writer.TryComplete(); }
+            catch (IOException ex)
+            {
+                _logger.LogDebug(ex, "Read loop ended (client likely disconnected)");
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected during shutdown
+            }
+            finally
+            {
+                commandQueue.Writer.TryComplete();
+            }
         }
 
-        private async Task RunWriteLoopAsync(StreamString ss, CancellationToken ct)
+        private async Task RunWriteLoopAsync(StreamString ss, Channel<string> outbound, CancellationToken ct)
         {
             try
             {
-                await foreach (var msg in _outbound.Reader.ReadAllAsync(ct))
+                await foreach (var msg in outbound.Reader.ReadAllAsync(ct))
                     await ss.WriteStringAsync(msg, ct);
             }
-            catch (IOException) { }
-        }
-
-        private async Task PushStatusAsync(CancellationToken ct)
-        {
-            await _outbound.Writer.WriteAsync(PipeProtocol.Push(GetStatusJson()), ct);
+            catch (IOException ex)
+            {
+                _logger.LogDebug(ex, "Write loop ended (client likely disconnected)");
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected during shutdown
+            }
         }
 
         private async Task<string?> ProcessCommandAsync(string command, CancellationToken ct)
@@ -139,13 +178,11 @@ namespace ImageDealer.Services.BackgroundServices
 
                     case "start-auto":
                         _processingController.StartAuto();
-                        await PushStatusAsync(ct);
-                        return null;
+                        return GetStatusJson();
 
                     case "stop-auto":
                         _processingController.StopAuto();
-                        await PushStatusAsync(ct);
-                        return null;
+                        return GetStatusJson();
 
                     default:
                         return JsonSerializer.Serialize(
@@ -155,7 +192,7 @@ namespace ImageDealer.Services.BackgroundServices
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Command error: {Command}", command);
+                _logger.LogError(ex, "Error processing command: {Command}", command);
                 return JsonSerializer.Serialize(
                     new { Success = false, Message = ex.Message },
                     JsonSerializationOptions.Default);
@@ -179,7 +216,11 @@ namespace ImageDealer.Services.BackgroundServices
                         .OrderBy(n => n)
                         .ToArray()!;
                 }
-                catch { return Array.Empty<string>(); }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Error reading files from folder: {Folder}", folder);
+                    return Array.Empty<string>();
+                }
             }
 
             var status = new
@@ -198,6 +239,18 @@ namespace ImageDealer.Services.BackgroundServices
             };
 
             return JsonSerializer.Serialize(status, JsonSerializationOptions.Default);
+        }
+
+        public override Task StartAsync(CancellationToken cancellationToken)
+        {
+            _logger.LogInformation("Named Pipe Server is starting");
+            return base.StartAsync(cancellationToken);
+        }
+
+        public override Task StopAsync(CancellationToken cancellationToken)
+        {
+            _logger.LogInformation("Named Pipe Server is stopping");
+            return base.StopAsync(cancellationToken);
         }
     }
 }
