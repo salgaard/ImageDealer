@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/Solution Items/">
     <File Path=".gitignore" />
+    <File Path="keycloak_secrets.txt" />
     <File Path="README.md" />
   </Folder>
   <Project Path="ImageDealer/ImageDealer.csproj" />
