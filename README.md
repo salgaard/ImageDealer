@@ -1,59 +1,143 @@
-# ImageDealer
+# Image Management System
 
-ImageDealer is a small, local image-processing suite with three projects in this repository:
+Automated image compression and synchronization system for product images from vision computers to Amazon S3.
 
-- `ImageDealer` — background worker that watches an incoming folder, compresses images, and uploads them to S3 storage.
-	- documentation: https://learn.microsoft.com/dotnet/core/extensions/workers
-- `ImageDealerUI` — WPF desktop UI that connects to the worker over a named pipe to display status and control processing.
-- `S3UrlServer` — minimal Web API that returns presigned POST policies used by the worker to upload files.
+---
 
+## Table of Contents
 
-Projects:
+- [Overview](#overview)
+- [Background](#background)
+- [Requirements](#requirements)
+- [Architecture](#architecture)
+- [Technical Challenges](#technical-challenges)
+- [Storage Optimization](#storage-optimization)
 
-- ImageDealer
-  - `Program.cs` — host and service registrations.
-  - `Services/BackgroundServices/NamedPipeServer.cs` — named pipe server that accepts client connections and handles commands (`status`, `start-auto`, `stop-auto`).
-  - `Services/BackgroundServices/ImageDealerBackgroundService.cs` — background service that monitors folders and triggers processing.
-  - `Services/FileProcessorService.cs` — orchestrates compress + upload pipeline.
-  - `Services/ImageCompressionService.cs` — compresses images using NetVips (libvips .NET wrapper). documentation: https://github.com/kleisauke/net-vips
-  - `Services/ProcessingController.cs` — controller to start/stop auto image processing.
-  - `Services/S3UploadService.cs` — uploads files to S3 using presigned POST URL that it gets from the S3UrlServer.
-  - `Models/JsonSerializationOptions.cs` — centralized JsonSerializerOptions that opt-in to reflection-based serialization via `DefaultJsonTypeInfoResolver` where needed.
+---
 
-- ImageDealerUI
-  - `App.xaml.cs` — host builder and DI registration for the named pipe client.
-  - `MainWindow.xaml(.cs)` — UI and status handling.
-  - `Services/NamedPipeClient.cs` — connects to the server, sends commands and receives responses using the length-prefixed protocol.
+## Overview
 
-- S3UrlServer
-  - `Program.cs` — host and service registrations.
-  - `Controllers/UrlController` - Api endpoint that generates presigned POST policies for S3 uploads.
-  - `Services/S3Service.cs` - Service that interacts with AWS S3 to create presigned POST URL. https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html
+This system automatically compresses and synchronizes product images from customer vision computers to Amazon S3. Implemented as a Windows service, it runs offline 24/7 and compresses images saved by the inspection program. When internet connectivity and sufficient resources are available, images are automatically uploaded to S3 using presigned URLs retrieved from an API. The storage strategy is designed to handle millions of images cost-effectively.
 
+---
 
-ImageDealerUI communicates with ImageDealer over a local named pipe using a simple newline-delimited JSON protocol.
-- Named pipes and .NET: https://learn.microsoft.com/dotnet/standard/io/how-to-use-named-pipes-for-network-interprocess-communication
-- Default pipe name is `ImageDealerPipe` and can be changed in configuration.
+## Background
 
-Running locally (development)
+Users of the PI platform can currently view production and quality data but lack access to the underlying images. This system addresses that gap by automatically synchronizing images from vision computers to cloud storage, making them available in the PI platform alongside existing data.
 
-1. Build the solution in Visual Studio or using `dotnet build` (targeting .NET 10).
-2. start the minio with docker: 
-   docker run -p 9000:9000 -p 9001:9001 --name minio -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin minio/minio server /data --console-address ":9001"
-3. Start the 3 projects: S3UrlServer, ImageDealer, ImageDealerUI.
-4. Move images into C:\Images\incoming to test processing.
+---
 
+## Requirements
 
-Configuration
+### Windows Service
 
-- Worker configuration is modeled by `ImageDealer.Models.ImageDealerOptions` but settings in it are defaults and are overwritten by `appsettings.json`.
-- UI configuration is in `appsettings.json`.
-- S3UrlServer configuration is in `appsettings.json`.
+**Directory Structure:**
+```
+C:\ImageManagement\
+├─ incoming/      # Raw images from inspection in any format
+├─ processing/    # Images under compression
+├─ compressed/    # Finished JPEG files ready for upload
+└─ failed/        # Images where compression failed
+```
 
+**Functionality:**
 
+- Monitor `incoming/` for new images
+- Compress images to JPEG for low latency and CPU usage
+- Run offline and handle network interruptions
+- Automatically synchronize when internet is available
+- Minimize impact on critical vision processes
+- Authenticate with Keycloak to obtain JWT token (containing line-id and customer-id)
+- Retrieve S3 presigned URLs from API
+- Monitor `compressed/` and upload images directly to S3 using presigned URLs
 
-Security and production thoughts
+### Inspection Program
 
-- Pipe ACLs: for production, configure pipe ACLs and service account permissions to ensure least privilege. Creating or changing pipe ACLs may require elevated privileges.
-- Application-level auth: an optional `NamedPipeAuthToken` is supported for simple application-layer authentication. it does not replace OS-level ACLs.
+- Save images to `C:\ImageManagement\incoming/`
+- Naming convention: `{timestamp}_{lane_id}_{cavity_id}.*`
 
+### API
+
+- Provide central endpoint for all Image Windows Services to retrieve presigned URLs
+- Grant upload permissions without direct S3 authentication
+- Authenticate with Amazon S3 to generate presigned URLs
+
+---
+
+## Architecture
+
+### Technology Stack
+
+| Component | Technology | Rationale |
+|-----------|-----------|-----------|
+| Windows Service | .NET Worker Service | Continuous operation, asynchronous programming, resource control |
+| UI | .NET WPF | Status display, touch-optimized, manual control |
+| Service-UI Integration | Named Pipes | Efficient and secure IPC between Worker Service and UI |
+| Signed URL API | .NET Core Web API | RESTful API design |
+| Cloud Storage | Amazon S3 | Scalable, reliable storage with presigned URLs for secure access |
+
+The separation of Worker Service and UI ensures that operations are independent of user interaction. Named Pipes provide a lightweight interface for status monitoring and control. S3 ensures scalable and secure access via presigned URLs.
+
+---
+
+## Technical Challenges
+
+- Stable offline operation and network interruption handling
+- Controlled resource consumption to avoid impacting critical vision processes
+- Managing limited local storage capacity
+- Cost optimization for millions of images
+
+---
+
+## Storage Optimization
+
+### S3 Storage Tiers
+
+When storing millions of images, storage costs can be optimized using S3 Storage Tiers and lifecycle policies:
+
+| Storage Class | Access Pattern | Price / GB / Month |
+|--------------|----------------|-------------------|
+| Standard | Frequent access | $0.023 |
+| Standard-IA | Infrequent access | $0.0125 |
+| Glacier Instant Retrieval | Rare, fast retrieval | $0.004–0.005 |
+| Glacier Deep Archive | Long-term archive | $0.00099 |
+
+**Lifecycle Strategy:**
+
+- 0–30 days: Standard
+- 30–90 days: Standard-IA
+- 90–180 days: Glacier Instant Retrieval
+- 180+ days: Glacier Deep Archive
+
+**Example:**  
+1,000,000 images at 500 KB each (~500 GB) in Deep Archive costs approximately $0.50/month, representing a 95% savings compared to Standard storage.
+
+### JPEG Recompression
+
+Images can be recompressed from Q90+ to Q82–85 without visible quality loss, typically reducing file size by 20–35%.
+
+**Process (using AWS Batch + EC2 Spot):**
+
+1. List S3 objects
+2. Download batch
+3. Strip metadata (EXIF, ICC)
+4. Recompress with libjpeg-turbo/mozjpeg
+5. Upload back to S3
+6. Delete temporary files
+
+**Cost Estimate:**
+
+- 1,000,000 images × 10 ms per image = ~2.8 CPU hours
+- EC2 Spot (8 vCPU) runtime: ~20 minutes at $0.30–0.50
+- S3 GET + PUT requests: ~$5–10
+- **Total one-time cost: $10–15**
+
+### Results
+
+- Smaller file sizes reduce ongoing S3 costs
+- Automated tiering minimizes administration overhead
+- Low one-time recompression cost with break-even in a few months
+- Combined recompression and lifecycle management provides approximately 95% cost savings
+- Future consideration: JPEG XL for additional optimization if compatibility requirements allow
+
+---
