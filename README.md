@@ -4,6 +4,105 @@ Automated image compression and synchronization system for product images from v
 
 ---
 
+## Requirements
+
+### Prerequisites
+
+To build and run this solution, you need:
+
+#### 1. .NET SDK
+- **.NET 10.0 SDK** or later
+- Download from: https://dotnet.microsoft.com/download/dotnet/10.0
+- Verify installation: `dotnet --version`
+
+#### 2. Operating System
+- **Windows** (required for the WPF UI project)
+- Windows 10/11 or Windows Server 2016+ recommended
+
+#### 3. IDE (Recommended)
+Choose one:
+- **Visual Studio 2022** (v17.13+) with:
+  - .NET desktop development workload
+  - ASP.NET and web development workload
+- **Visual Studio Code** with C# Dev Kit extension
+- **JetBrains Rider** 2024.3+
+
+#### 4. Docker Desktop
+- Required for running MinIO and other containerized services
+- Download from: https://www.docker.com/products/docker-desktop
+
+#### 5. Keycloak Access
+- Valid Keycloak username and password
+- Required for authentication
+
+## Getting Started
+
+### Setup Instructions
+
+1. **Clone the repository**
+```bash
+   git clone 
+   cd 
+```
+
+2. **Configure Keycloak credentials**
+   
+   Create a file at the root folder of the repository named `keycloak_secrets.txt`(ignored by git) and add the following lines:
+```
+   username: <keycloak username>
+   password: <keycloak password>
+```
+
+3. **Start the MinIO container**
+   
+   PowerShell:
+```powershell
+   docker run `
+     -p 9000:9000 `
+     -p 9001:9001 `
+     --name minio `
+     -e MINIO_ROOT_USER=minioadmin `
+     -e MINIO_ROOT_PASSWORD=minioadmin `
+     minio/minio server /data --console-address ":9001"
+```
+
+4. **Start the Trivision project containers**
+   
+   Start the docker containers from the Trivision project (currently reusing the same setup for convenience).
+
+5. **Open the solution in Visual Studio**
+   
+   Open the `.sln` file from the project root directory.
+
+6. **Build the solution**
+   
+   Build the solution in Visual Studio (`Ctrl+Shift+B`).
+
+7. **Configure startup projects**
+   
+   - Right-click the Solution in Solution Explorer
+   - Select **"Configure Startup Projects..."**
+   - Choose **"Multiple startup projects"**
+   - Set the startup order:
+     1. `S3UrlServer` - Start
+     2. `ImageDealer` - Start
+     3. `ImageDealerUI` - Start
+
+8. **Run the solution**
+   
+   Press `F5` to start debugging.
+
+9. **Test the image processing**
+   
+   - Add some images to the `C:\ImageManagement\incoming` folder
+   - Watch them get automatically compressed and uploaded to S3 (MinIO)
+   - Monitor the service status in the UI
+   - Access the MinIO console at http://localhost:9001
+     - Username: `minioadmin`
+     - Password: `minioadmin`
+   - View uploaded images in the `images` bucket
+
+
 ## Table of Contents
 
 - [Overview](#overview)
