@@ -20,8 +20,7 @@ builder.Services.Configure<HostOptions>(options =>
 });
 
 // Keycloak
-var keycloakFilePath = "../keycloak_secrets.txt";
-var secrets = KeycloakSecretsLoader.Load(keycloakFilePath);
+var secrets = KeycloakSecretsLoader.Load(builder.Configuration["KeycloakSecretsFilePath"]);
 builder.Services.Configure<KeycloakOptions>(options =>
 {
     builder.Configuration.GetSection(KeycloakOptions.SectionName).Bind(options);
@@ -29,6 +28,8 @@ builder.Services.Configure<KeycloakOptions>(options =>
     options.Username = secrets.Username;
     options.Password = secrets.Password;
 });
+builder.Services.AddSingleton(sp =>
+    sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<KeycloakOptions>>().Value);
 builder.Services.AddSingleton<IKeycloakService, KeycloakService>();
 builder.Services.AddSingleton<IKeycloakTokenCache, KeycloakTokenCache>();
 builder.Services.AddHostedService<KeycloakTokenRefreshService>();
@@ -45,11 +46,17 @@ builder.Services.AddSingleton(sp =>
 
 // Services
 builder.Services.AddTransient<TokenHandler>();
-builder.Services.AddHttpClient<IS3UploadService, S3UploadService>()
+builder.Services.AddHttpClient<IS3PresignedUrlService, S3PresignedUrlService>()
     .AddHttpMessageHandler<TokenHandler>()
     .ConfigureHttpClient(client =>
     {
-        client.BaseAddress = new Uri("http://localhost:5277");
+        client.BaseAddress = new Uri(builder.Configuration["ApiUrl"]);
+        client.Timeout = TimeSpan.FromSeconds(30);
+    });
+
+builder.Services.AddHttpClient<IS3UploadService, S3UploadService>()
+    .ConfigureHttpClient(client =>
+    {
         client.Timeout = TimeSpan.FromSeconds(30);
     });
 

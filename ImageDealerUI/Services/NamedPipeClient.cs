@@ -4,16 +4,17 @@ using System.Security.Principal;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
+using ImageDealerUI.Models;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Shared;
 
 namespace ImageDealerUI.Services
 {
     public sealed class NamedPipeClient
     {
-        private readonly string _pipeName;
-        private readonly int _reconnectDelayMs;
-        private readonly ILogger<NamedPipeClient>? _logger;
+        private readonly ILogger<NamedPipeClient> _logger;
+        private readonly NamedPipeOptions _options;
 
         private readonly Channel<PendingCommand> _commandQueue = Channel.CreateUnbounded<PendingCommand>();
         private readonly Channel<string> _inbound = Channel.CreateUnbounded<string>(
@@ -24,13 +25,12 @@ namespace ImageDealerUI.Services
 
         public event Func<string, bool, Task>? OnMessage;
 
-        private int GetRetryDelay(int failures) => Math.Min(_reconnectDelayMs * (1 << Math.Min(failures, 6)), 30000);
+        private int GetRetryDelay(int failures) => Math.Min(_options.ConnectTimeoutMs * (1 << Math.Min(failures, 6)), 30000);
 
-        public NamedPipeClient(string pipeName = "ImageDealerPipe", int reconnectDelayMs = 2000, ILogger<NamedPipeClient>? logger = null)
+        public NamedPipeClient(NamedPipeOptions options, ILogger<NamedPipeClient> logger)
         {
-            _pipeName = pipeName;
-            _reconnectDelayMs = reconnectDelayMs;
             _logger = logger;
+            _options = options;
         }
 
         public void Start()
@@ -48,36 +48,38 @@ namespace ImageDealerUI.Services
 
             while (!stoppingToken.IsCancellationRequested)
             {
-                using var pipe = new NamedPipeClientStream(
-                    ".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Impersonation);
+                using var connectionCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                using var pipe = new NamedPipeClientStream(".", _options.Name, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Impersonation);
 
                 try
                 {
                     _logger?.LogInformation("Connecting to pipe…");
-                    await pipe.ConnectAsync(stoppingToken);
+                    await pipe.ConnectAsync(connectionCts.Token);
                     _logger?.LogInformation("Connected");
 
                     failures = 0;
                     var ss = new StreamString(pipe);
 
-                    var readerTask = RunReadLoopAsync(ss, stoppingToken);
-                    var writerTask = RunWriteLoopAsync(ss, stoppingToken);
-                    var routerTask = RunRouterLoopAsync(stoppingToken);
+                    var readerTask = RunReadLoopAsync(ss, connectionCts.Token);
+                    var writerTask = RunWriteLoopAsync(ss, connectionCts.Token);
+                    var routerTask = RunRouterLoopAsync(connectionCts.Token);
 
                     await Task.WhenAny(readerTask, writerTask, routerTask);
                 }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-                catch (Exception ex)
+                catch (Exception ex) when (!(ex is OperationCanceledException))
                 {
                     failures++;
                     _logger?.LogWarning(ex, "Pipe failure, reconnecting");
-                }
 
-                while (_commandQueue.Reader.TryRead(out var pending))
-                    pending.Tcs.TrySetResult(null);
+                    while (_commandQueue.Reader.TryRead(out var pending))
+                    {
+                        pending.Tcs.TrySetException(new Exception("Connection lost before command could be sent."));
+                    }
+                }
+                finally
+                {
+                    connectionCts.Cancel();
+                }
 
                 await Task.Delay(GetRetryDelay(failures), stoppingToken);
             }
@@ -106,14 +108,28 @@ namespace ImageDealerUI.Services
                 throw new ArgumentNullException(nameof(command));
 
             var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            await _commandQueue.Writer.WriteAsync(new PendingCommand(command, tcs), ct);
+            var pending = new PendingCommand(command, tcs);
+
+            await _commandQueue.Writer.WriteAsync(pending, ct);
 
             try
             {
-                return await tcs.Task.WaitAsync(ct);
+                return await tcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
             }
-            catch
+            catch (TimeoutException)
             {
+                _logger?.LogWarning("Command '{Command}' timed out.", command);
+                tcs.TrySetCanceled();
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                tcs.TrySetCanceled();
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogError(ex, "Command '{Command}' failed.", command);
                 tcs.TrySetResult(null);
                 return null;
             }
@@ -132,10 +148,6 @@ namespace ImageDealerUI.Services
                 }
             }
             catch { }
-            finally
-            {
-                _inbound.Writer.TryComplete();
-            }
         }
 
         private async Task RunWriteLoopAsync(StreamString ss, CancellationToken ct)
@@ -157,10 +169,12 @@ namespace ImageDealerUI.Services
                     var (payload, isPush) = PipeProtocol.Parse(raw);
 
                     if (OnMessage != null)
-                        await OnMessage(payload, isPush);
+                    {
+                        _ = Task.Run(() => OnMessage(payload, isPush), CancellationToken.None);
+                    }
                 }
             }
-            catch { /* connection dropped */ }
+            catch { }
         }
     }
 

@@ -1,8 +1,7 @@
-﻿using System.Net.Http.Json;
-using ImageDealer.Models;
-using ImageDealer.Models.Keycloak;
-using JWT;
-using JWT.Serializers;
+﻿using System;
+using System.Collections.Generic;
+using System.Net.Http;
+using System.Text;
 
 namespace ImageDealer.Services
 {
@@ -14,58 +13,19 @@ namespace ImageDealer.Services
     public sealed class S3UploadService : IS3UploadService
     {
         private readonly HttpClient _httpClient;
-        private readonly ImageDealerOptions _options;
+        private readonly IS3PresignedUrlService _s3PresignedUrlService;
         private readonly ILogger<S3UploadService> _logger;
-        private S3PresignedPost? _cachedPresignedPost;
-        private DateTime _presignedPostExpiresAt = DateTime.MinValue;
 
-        public S3UploadService(HttpClient httpClient, ImageDealerOptions options, ILogger<S3UploadService> logger, IKeycloakTokenCache tokenCache)
+        public S3UploadService(HttpClient httpClient, IS3PresignedUrlService s3PresignedUrlService, ILogger<S3UploadService> logger)
         {
             _httpClient = httpClient;
-            _options = options;
+            _s3PresignedUrlService = s3PresignedUrlService;
             _logger = logger;
-        }
-
-        private async Task<S3PresignedPost?> GetPresignedPostAsync(CancellationToken cancellationToken)
-        {
-            if (_cachedPresignedPost != null && DateTime.UtcNow < _presignedPostExpiresAt.AddMinutes(-5))
-            {
-                return _cachedPresignedPost;
-            }
-
-            try
-            {
-                var response = await _httpClient.GetAsync("/api/url/get-upload-url", cancellationToken);
-
-                if (!response.IsSuccessStatusCode)
-                {
-                    _logger.LogError("Failed to get presigned URL: {StatusCode}", response.StatusCode);
-                    return null;
-                }
-
-                var result = await response.Content.ReadFromJsonAsync<S3PresignedPost>(
-                    JsonSerializationOptions.Default,
-                    cancellationToken);
-                
-                if (result != null)
-                {
-                    _cachedPresignedPost = result;
-                    _presignedPostExpiresAt = result.ExpiresAtUtc;
-                    _logger.LogDebug("Obtained presigned POST URL, expires at {ExpiresAt}", result.ExpiresAtUtc);
-                }
-
-                return result;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error getting presigned POST URL");
-                return null;
-            }
         }
 
         public async Task<bool> UploadImageAsync(string filePath, string fileName, CancellationToken cancellationToken)
         {
-            var presignedPost = await GetPresignedPostAsync(cancellationToken);
+            var presignedPost = await _s3PresignedUrlService.GetPresignedPostAsync(cancellationToken);
             if (presignedPost == null)
             {
                 _logger.LogWarning("Could not obtain presigned POST URL for upload");
@@ -121,13 +81,5 @@ namespace ImageDealer.Services
                 return false;
             }
         }
-
-    }
-
-    internal sealed class S3PresignedPost
-    {
-        public string Url { get; set; } = default!;
-        public Dictionary<string, string> Fields { get; set; } = new();
-        public DateTime ExpiresAtUtc { get; set; }
     }
 }

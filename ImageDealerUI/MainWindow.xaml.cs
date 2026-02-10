@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using ImageDealerUI.Models;
 using ImageDealerUI.Services;
 using Microsoft.Extensions.Logging;
 
@@ -13,7 +14,7 @@ namespace ImageDealerUI
     public partial class MainWindow : Window
     {
         private readonly NamedPipeClient _pipeClient;
-        private readonly ILogger<MainWindow>? _logger;
+        private readonly ILogger<MainWindow> _logger;
         private readonly CancellationTokenSource _cts = new();
 
         private readonly ObservableCollection<string> _incomingFiles = new();
@@ -21,10 +22,10 @@ namespace ImageDealerUI
         private readonly ObservableCollection<string> _compressedFiles = new();
         private readonly ObservableCollection<string> _failedFiles = new();
 
-        public MainWindow(ILogger<MainWindow>? logger = null, ILogger<NamedPipeClient>? namedPipeLogger = null)
+        public MainWindow(ILogger<MainWindow> logger, NamedPipeClient pipeClient)
         {
-            _pipeClient = new NamedPipeClient(logger: namedPipeLogger);
             _logger = logger;
+            _pipeClient = pipeClient;
 
             InitializeComponent();
 
@@ -34,7 +35,7 @@ namespace ImageDealerUI
             FailedList.ItemsSource = _failedFiles;
 
             _pipeClient.OnMessage += HandleMessageAsync;
-            StatusText.Text = "Connecting to server…";
+            StatusText.Text = "Connecting to server...";
             _pipeClient.Start();
         }
 
@@ -55,6 +56,14 @@ namespace ImageDealerUI
             try
             {
                 await _pipeClient.SendCommandAsync(command, _cts.Token);
+            }
+            catch (TimeoutException)
+            {
+                StatusText.Text = "Error: Server is not responding (Timeout)";
+            }
+            catch (OperationCanceledException)
+            {
+
             }
             catch (Exception ex)
             {
@@ -182,7 +191,7 @@ namespace ImageDealerUI
             _pipeClient.OnMessage -= HandleMessageAsync;
             _cts.Cancel();
 
-            try { await _pipeClient.StopAsync(); } catch { /* ignore */ }
+            try { await _pipeClient.StopAsync(); } catch { }
 
             _cts.Dispose();
             base.OnClosed(e);

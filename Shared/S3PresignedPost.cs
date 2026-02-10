@@ -1,4 +1,8 @@
-﻿namespace S3UrlServer.Models
+﻿using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace Shared
 {
     public sealed class S3PresignedPost
     {

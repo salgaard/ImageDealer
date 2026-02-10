@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using S3UrlServer.Models;
 using S3UrlServer.Services;
 using System.Text.Json;
 
