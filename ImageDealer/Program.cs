@@ -1,3 +1,5 @@
+using ImageDealer.Handlers;
+using ImageDealer.Helpers;
 using ImageDealer.Logging;
 using ImageDealer.Models;
 using ImageDealer.Models.Keycloak;
@@ -18,8 +20,15 @@ builder.Services.Configure<HostOptions>(options =>
 });
 
 // Keycloak
-builder.Services.Configure<Options>(
-    builder.Configuration.GetSection(Options.SectionName));
+var keycloakFilePath = "../keycloak_secrets.txt";
+var secrets = KeycloakSecretsLoader.Load(keycloakFilePath);
+builder.Services.Configure<KeycloakOptions>(options =>
+{
+    builder.Configuration.GetSection(KeycloakOptions.SectionName).Bind(options);
+
+    options.Username = secrets.Username;
+    options.Password = secrets.Password;
+});
 builder.Services.AddSingleton<IKeycloakService, KeycloakService>();
 builder.Services.AddSingleton<IKeycloakTokenCache, KeycloakTokenCache>();
 builder.Services.AddHostedService<KeycloakTokenRefreshService>();
@@ -35,8 +44,16 @@ builder.Services.AddSingleton(sp =>
     sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ImageDealerOptions>>().Value);
 
 // Services
+builder.Services.AddTransient<TokenHandler>();
+builder.Services.AddHttpClient<IS3UploadService, S3UploadService>()
+    .AddHttpMessageHandler<TokenHandler>()
+    .ConfigureHttpClient(client =>
+    {
+        client.BaseAddress = new Uri("http://localhost:5277");
+        client.Timeout = TimeSpan.FromSeconds(30);
+    });
+
 builder.Services.AddSingleton<IImageCompressionService, ImageCompressionService>();
-builder.Services.AddHttpClient<IS3UploadService, S3UploadService>();
 builder.Services.AddSingleton<IFileProcessorService, FileProcessorService>();
 builder.Services.AddSingleton<ProcessingControllerService>();
 builder.Services.AddSingleton<StatusUpdateNotifier>();

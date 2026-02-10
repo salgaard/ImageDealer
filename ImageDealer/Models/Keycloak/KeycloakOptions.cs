@@ -1,10 +1,10 @@
 ﻿namespace ImageDealer.Models.Keycloak
 {
-    public class Options
+    public class KeycloakOptions
     {
         public const string SectionName = "Keycloak";
 
-        public string TokenEndpoint { get; set; } = string.Empty;
+        public string AuthEndpoint { get; set; } = string.Empty;
         public string ClientId { get; set; } = string.Empty;
 
         public string Username { get; set; } = string.Empty;

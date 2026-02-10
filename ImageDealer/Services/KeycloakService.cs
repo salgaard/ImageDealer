@@ -1,7 +1,5 @@
-﻿using Microsoft.Extensions.Options;
-using ImageDealer.Models.Keycloak;
+﻿using ImageDealer.Models.Keycloak;
 using System.Text.Json;
-using Options = ImageDealer.Models.Keycloak.Options;
 using ImageDealer.Models;
 
 namespace ImageDealer.Services
@@ -15,12 +13,12 @@ namespace ImageDealer.Services
     public class KeycloakService : IKeycloakService
     {
         private readonly IHttpClientFactory _httpClientFactory;
-        private readonly IOptions<Options> _options;
+        private readonly KeycloakOptions _options;
         private readonly ILogger<KeycloakService> _logger;
 
         public KeycloakService(
             IHttpClientFactory httpClientFactory,
-            IOptions<Options> options,
+            KeycloakOptions options,
             ILogger<KeycloakService> logger)
         {
             _httpClientFactory = httpClientFactory;
@@ -38,13 +36,13 @@ namespace ImageDealer.Services
             var formData = new Dictionary<string, string>
             {
                 { "grant_type", "password" },
-                { "client_id", _options.Value.ClientId },
+                { "client_id", _options.ClientId },
                 { "username", username },
                 { "password", password }
             };
 
             var response = await client.PostAsync(
-                _options.Value.TokenEndpoint,
+                _options.AuthEndpoint,
                 new FormUrlEncodedContent(formData),
                 cancellationToken);
 
@@ -58,7 +56,7 @@ namespace ImageDealer.Services
             }
 
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-            var token = JsonSerializer.Deserialize<TokenResponse>(responseBody);
+            var token = JsonSerializer.Deserialize<TokenResponse>(responseBody, JsonSerializationOptions.Default);
 
             if (token == null || string.IsNullOrEmpty(token.AccessToken))
             {
@@ -76,14 +74,14 @@ namespace ImageDealer.Services
             var client = _httpClientFactory.CreateClient();
 
             var formData = new Dictionary<string, string>
-        {
-            { "grant_type", "refresh_token" },
-            { "client_id", _options.Value.ClientId },
-            { "refresh_token", refreshToken }
-        };
+            {
+                { "grant_type", "refresh_token" },
+                { "client_id", _options.ClientId },
+                { "refresh_token", refreshToken }
+            };
 
             var response = await client.PostAsync(
-                _options.Value.TokenEndpoint,
+                _options.AuthEndpoint,
                 new FormUrlEncodedContent(formData),
                 cancellationToken);
 
@@ -97,7 +95,7 @@ namespace ImageDealer.Services
             }
 
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-            var token = JsonSerializer.Deserialize<TokenResponse>(responseBody);
+            var token = JsonSerializer.Deserialize<TokenResponse>(responseBody, JsonSerializationOptions.Default);
 
             if (token == null || string.IsNullOrEmpty(token.AccessToken))
             {

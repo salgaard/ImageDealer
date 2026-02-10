@@ -1,9 +1,8 @@
 ﻿using ImageDealer.Models.Keycloak;
-using Microsoft.Extensions.Options;
 using System;
 using System.Collections.Generic;
 using System.Text;
-using Options = ImageDealer.Models.Keycloak.Options;
+using KeycloakOptions = ImageDealer.Models.Keycloak.KeycloakOptions;
 
 namespace ImageDealer.Services
 {
@@ -17,7 +16,7 @@ namespace ImageDealer.Services
     public class KeycloakTokenCache : IKeycloakTokenCache
     {
         private readonly IKeycloakService _keycloakService;
-        private readonly IOptions<Options> _options;
+        private readonly KeycloakOptions _options;
         private readonly ILogger<KeycloakTokenCache> _logger;
         private readonly SemaphoreSlim _semaphore = new(1, 1);
 
@@ -26,7 +25,7 @@ namespace ImageDealer.Services
 
         public KeycloakTokenCache(
             IKeycloakService keycloakService,
-            IOptions<Options> options,
+            KeycloakOptions options,
             ILogger<KeycloakTokenCache> logger)
         {
             _keycloakService = keycloakService;
@@ -39,7 +38,6 @@ namespace ImageDealer.Services
             await _semaphore.WaitAsync(cancellationToken);
             try
             {
-                // If no token or expired, get a new one
                 if (_currentToken == null || IsTokenExpired())
                 {
                     if (_currentToken == null)
@@ -89,7 +87,7 @@ namespace ImageDealer.Services
 
             try
             {
-                _logger.LogInformation("Refreshing service account token...");
+                _logger.LogInformation("Refreshing token");
 
                 var token = await _keycloakService.RefreshTokenAsync(
                     _currentToken.RefreshToken,
@@ -98,7 +96,7 @@ namespace ImageDealer.Services
                 _currentToken = token;
                 _expiresAt = DateTime.UtcNow.AddSeconds(token.ExpiresIn);
 
-                _logger.LogInformation("Service account token refreshed. Expires at: {ExpiresAt}", _expiresAt);
+                _logger.LogInformation("Token refreshed. Expires at: {ExpiresAt}", _expiresAt);
             }
             catch (Exception ex)
             {
@@ -109,22 +107,21 @@ namespace ImageDealer.Services
 
         private async Task LoginAsync(CancellationToken cancellationToken)
         {
-            _logger.LogInformation("Authenticating service account: {Username}", _options.Value.Username);
+            _logger.LogInformation("Authenticating: {Username}", _options.Username);
 
             var token = await _keycloakService.AuthenticateAsync(
-                _options.Value.Username,
-                _options.Value.Password,
+                _options.Username,
+                _options.Password,
                 cancellationToken);
 
             _currentToken = token;
             _expiresAt = DateTime.UtcNow.AddSeconds(token.ExpiresIn);
 
-            _logger.LogInformation("Service account authenticated successfully. Token expires at: {ExpiresAt}", _expiresAt);
+            _logger.LogInformation("Authenticated successfully. Token expires at: {ExpiresAt}", _expiresAt);
         }
 
         private bool IsTokenExpired()
         {
-            // Consider expired 1 minute before actual expiration for safety buffer
             return _expiresAt <= DateTime.UtcNow.AddMinutes(1);
         }
     }

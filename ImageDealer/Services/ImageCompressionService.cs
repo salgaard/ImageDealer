@@ -32,12 +32,10 @@ namespace ImageDealer.Services
     {
         private readonly ILogger<ImageCompressionService> _logger;
         private bool _disposed;
-        private readonly FileLogger _performanceLogger;
 
-        public ImageCompressionService(ILogger<ImageCompressionService> logger, FileLogger perfLogger)
+        public ImageCompressionService(ILogger<ImageCompressionService> logger)
         {
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-            _performanceLogger = perfLogger;
             NetVips.Log.SetLogHandler(
                 "VIPS",
                 NetVips.Enums.LogLevelFlags.Warning,

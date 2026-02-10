@@ -1,5 +1,8 @@
-using System.Net.Http.Json;
+﻿using System.Net.Http.Json;
 using ImageDealer.Models;
+using ImageDealer.Models.Keycloak;
+using JWT;
+using JWT.Serializers;
 
 namespace ImageDealer.Services
 {
@@ -10,7 +13,6 @@ namespace ImageDealer.Services
 
     public sealed class S3UploadService : IS3UploadService
     {
-        private readonly IKeycloakTokenCache _tokenCache;
         private readonly HttpClient _httpClient;
         private readonly ImageDealerOptions _options;
         private readonly ILogger<S3UploadService> _logger;
@@ -22,7 +24,6 @@ namespace ImageDealer.Services
             _httpClient = httpClient;
             _options = options;
             _logger = logger;
-            _tokenCache = tokenCache;
         }
 
         private async Task<S3PresignedPost?> GetPresignedPostAsync(CancellationToken cancellationToken)
@@ -34,21 +35,7 @@ namespace ImageDealer.Services
 
             try
             {
-                var token = _tokenCache.GetAccessTokenAsync(cancellationToken);
-
-                var request = new
-                {
-                    CustomerId = _options.CustomerId,
-                    LineId = _options.LineId
-                };
-
-                var content = JsonContent.Create(request, options: JsonSerializationOptions.Default);
-
-                var response = await _httpClient.PostAsync(
-                    $"{_options.S3UrlServerEndpoint}/api/url/get-upload-url",
-                    content,
-                    cancellationToken
-                );
+                var response = await _httpClient.GetAsync("/api/url/get-upload-url", cancellationToken);
 
                 if (!response.IsSuccessStatusCode)
                 {

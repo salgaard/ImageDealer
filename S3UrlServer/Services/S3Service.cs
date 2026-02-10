@@ -7,8 +7,8 @@ namespace S3UrlServer.Services;
 public interface IS3Service
 {
     S3PresignedPost CreateFolderUploadPost(
-        string customerId,
-        string lineId,
+        int customerId,
+        int lineId,
         TimeSpan validFor,
         long maxFileSizeBytes);
 }
@@ -26,8 +26,8 @@ public sealed class S3Service : IS3Service
     }
 
     public S3PresignedPost CreateFolderUploadPost(
-        string customerId,
-        string lineId,
+        int customerId,
+        int lineId,
         TimeSpan validFor,
         long maxFileSizeBytes)
     {
