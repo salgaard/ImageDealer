@@ -41,8 +41,7 @@ Choose one:
 
 1. **Clone the repository**
 ```bash
-   git clone 
-   cd 
+   git clone https://github.com/trivision-christian/ImageDealer.git
 ```
 
 2. **Configure Keycloak credentials**
