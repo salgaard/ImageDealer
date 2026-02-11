@@ -2,7 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
-using KeycloakOptions = ImageDealer.Models.Keycloak.KeycloakOptions;
+using KeycloakConfiguration = ImageDealer.Models.Keycloak.KeycloakConfiguration;
 
 namespace ImageDealer.Services
 {
@@ -16,7 +16,7 @@ namespace ImageDealer.Services
     public class KeycloakTokenCache : IKeycloakTokenCache
     {
         private readonly IKeycloakService _keycloakService;
-        private readonly KeycloakOptions _options;
+        private readonly KeycloakConfiguration _options;
         private readonly ILogger<KeycloakTokenCache> _logger;
         private readonly SemaphoreSlim _semaphore = new(1, 1);
 
@@ -25,7 +25,7 @@ namespace ImageDealer.Services
 
         public KeycloakTokenCache(
             IKeycloakService keycloakService,
-            KeycloakOptions options,
+            KeycloakConfiguration options,
             ILogger<KeycloakTokenCache> logger)
         {
             _keycloakService = keycloakService;

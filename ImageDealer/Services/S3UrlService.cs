@@ -7,19 +7,19 @@ using Shared;
 
 namespace ImageDealer.Services
 {
-    public interface IS3PresignedUrlService
+    public interface IS3UrlService
     {
         Task<S3PresignedPost?> GetPresignedPostAsync(CancellationToken cancellationToken);
     }
 
-    public sealed class S3PresignedUrlService : IS3PresignedUrlService
+    public sealed class S3UrlService : IS3UrlService
     {
         private readonly HttpClient _httpClient;
-        private readonly ILogger<S3PresignedUrlService> _logger;
+        private readonly ILogger<S3UrlService> _logger;
         private S3PresignedPost? _cachedPresignedPost;
         private DateTime _presignedPostExpiresAt = DateTime.MinValue;
 
-        public S3PresignedUrlService(HttpClient httpClient, ILogger<S3PresignedUrlService> logger, IKeycloakTokenCache tokenCache)
+        public S3UrlService(HttpClient httpClient, ILogger<S3UrlService> logger)
         {
             _httpClient = httpClient;
             _logger = logger;
@@ -34,7 +34,7 @@ namespace ImageDealer.Services
 
             try
             {
-                var response = await _httpClient.GetAsync("/api/url/get-upload-url", cancellationToken);
+                var response = await _httpClient.GetAsync("get-upload-url", cancellationToken);
 
                 if (!response.IsSuccessStatusCode)
                 {

@@ -15,7 +15,7 @@ namespace ImageDealer.Services
         private readonly IHostApplicationLifetime _lifetime;
         private readonly ILogger<ImageDealerBackgroundService> _logger;
         private readonly IFileProcessorService _fileProcessor;
-        private readonly ImageDealerOptions _options;
+        private readonly ImageDealerConfiguration _options;
         private readonly ProcessingControllerService _processingController;
         private readonly StatusUpdateNotifier _statusNotifier;
         private readonly SemaphoreSlim _signal = new(1, 1);
@@ -24,7 +24,7 @@ namespace ImageDealer.Services
         public ImageDealerBackgroundService(
             ILogger<ImageDealerBackgroundService> logger,
             IFileProcessorService fileProcessor,
-            ImageDealerOptions options,
+            ImageDealerConfiguration options,
             ProcessingControllerService processingController,
             IHostApplicationLifetime lifetime,
             StatusUpdateNotifier statusNotifier)

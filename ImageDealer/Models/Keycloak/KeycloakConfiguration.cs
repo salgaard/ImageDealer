@@ -1,6 +1,6 @@
 ﻿namespace ImageDealer.Models.Keycloak
 {
-    public class KeycloakOptions
+    public class KeycloakConfiguration
     {
         public const string SectionName = "Keycloak";
 

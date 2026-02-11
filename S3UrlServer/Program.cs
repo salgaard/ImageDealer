@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
+using S3UrlServer.Handlers;
 using S3UrlServer.Services;
 using System.Globalization;
 using System.Security.Claims;
@@ -11,8 +12,7 @@ using System.Text.Json.Serialization.Metadata;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddTransient<IClaimsTransformation, HasuraClaimsTransformer>();
-
+builder.Services.AddTransient<IClaimsTransformation, JwtClaimsTransformer>();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
@@ -20,7 +20,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 
         options.Authority = jwtSettings["Authority"];
         options.Audience = jwtSettings["Audience"];
-        options.MetadataAddress = jwtSettings["MetadataAddress"];
+        options.MetadataAddress = jwtSettings["MetadataAddress"] ?? "";
         options.RequireHttpsMetadata = jwtSettings.GetValue<bool>("RequireHttpsMetadata");
 
         options.TokenValidationParameters = new TokenValidationParameters
@@ -84,7 +84,18 @@ CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
 CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
 
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ITokenAccessor, TokenAccessor>();
 builder.Services.AddScoped<IUserContext, UserContext>();
+
+builder.Services.AddTransient<KeycloakTokenHandler>();
+builder.Services.AddHttpClient<IHasuraService, HasuraService>()
+    .AddHttpMessageHandler<KeycloakTokenHandler>()
+    .ConfigureHttpClient(client =>
+    {
+        client.BaseAddress = new Uri(builder.Configuration["Hasura:Endpoint"] ?? "");
+        client.Timeout = TimeSpan.FromSeconds(30);
+    });
+
 builder.Services.AddSingleton<IS3Service, S3Service>();
 
 var app = builder.Build();
@@ -102,6 +113,6 @@ if (!app.Environment.IsDevelopment())
 app.UseAuthentication();
 app.UseAuthorization();
 
-app.MapControllers().RequireAuthorization();
+app.MapControllers();
 
 app.Run();

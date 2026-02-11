@@ -5,11 +5,11 @@ using System.Text;
 
 namespace ImageDealer.Handlers
 {
-    public class TokenHandler : DelegatingHandler
+    public class KeycloakTokenHandler : DelegatingHandler
     {
         private readonly IKeycloakTokenCache _tokenCache;
 
-        public TokenHandler(IKeycloakTokenCache tokenCache)
+        public KeycloakTokenHandler(IKeycloakTokenCache tokenCache)
         {
             _tokenCache = tokenCache;
         }
@@ -19,7 +19,9 @@ namespace ImageDealer.Handlers
             CancellationToken cancellationToken)
         {
             var token = await _tokenCache.GetAccessTokenAsync(cancellationToken);
-            request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+
+            if (!string.IsNullOrEmpty(token))
+                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
 
             return await base.SendAsync(request, cancellationToken);
         }

@@ -3,21 +3,22 @@ using Microsoft.AspNetCore.Mvc;
 using S3UrlServer.Services;
 using System.Text.Json;
 
-[ApiController]
 [Route("api/[controller]")]
-public class UrlController : ControllerBase
+[ApiController]
+public class S3UrlController : ControllerBase
 {
     private readonly IS3Service _s3Service;
-    private readonly ILogger<UrlController> _logger;
+    private readonly ILogger<S3UrlController> _logger;
     private readonly IUserContext _userContext;
 
-    public UrlController(IS3Service s3Service, ILogger<UrlController> logger, IUserContext userContext)
+    public S3UrlController(IS3Service s3Service, ILogger<S3UrlController> logger, IUserContext userContext)
     {
         _s3Service = s3Service;
         _logger = logger;
         _userContext = userContext;
     }
 
+    [Authorize]
     [HttpGet("get-upload-url")]
     public IActionResult GetUploadUrl()
     {

@@ -13,12 +13,12 @@ namespace ImageDealer.Services
     public class KeycloakService : IKeycloakService
     {
         private readonly IHttpClientFactory _httpClientFactory;
-        private readonly KeycloakOptions _options;
+        private readonly KeycloakConfiguration _options;
         private readonly ILogger<KeycloakService> _logger;
 
         public KeycloakService(
             IHttpClientFactory httpClientFactory,
-            KeycloakOptions options,
+            KeycloakConfiguration options,
             ILogger<KeycloakService> logger)
         {
             _httpClientFactory = httpClientFactory;

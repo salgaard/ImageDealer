@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace S3UrlServer.Services
 {
-    public class HasuraClaimsTransformer : IClaimsTransformation
+    public class JwtClaimsTransformer : IClaimsTransformation
     {
         public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
         {

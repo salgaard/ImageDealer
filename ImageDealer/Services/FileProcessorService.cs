@@ -18,7 +18,7 @@ public interface IFileProcessorService
 
 public sealed class FileProcessorService : IFileProcessorService
 {
-    private readonly ImageDealerOptions _options;
+    private readonly ImageDealerConfiguration _options;
     private readonly IImageCompressionService _compressionService;
     private readonly IS3UploadService _uploadService;
     private readonly ILogger<FileProcessorService> _logger;
@@ -26,14 +26,16 @@ public sealed class FileProcessorService : IFileProcessorService
     private readonly SemaphoreSlim _uploadSemaphore;
     private readonly FileLogger _performanceLogger;
     private readonly StatusUpdateNotifier _statusNotifier;
+    private readonly IUpdateHasuraService _updateHasuraService;
 
     public FileProcessorService(
-        ImageDealerOptions options,
+        ImageDealerConfiguration options,
         IImageCompressionService compressionService,
         IS3UploadService uploadService,
         ILogger<FileProcessorService> logger,
         FileLogger performanceLogger,
-        StatusUpdateNotifier statusUpdateNotifier)
+        StatusUpdateNotifier statusUpdateNotifier,
+        IUpdateHasuraService updateHasuraService)
     {
         _options = options;
         _compressionService = compressionService;
@@ -44,6 +46,7 @@ public sealed class FileProcessorService : IFileProcessorService
         _uploadSemaphore = new SemaphoreSlim(options.MaxConcurrentUploads, options.MaxConcurrentUploads);
         _performanceLogger = performanceLogger;
         _statusNotifier = statusUpdateNotifier;
+        _updateHasuraService = updateHasuraService;
     }
 
     public void InitializeFolders()
@@ -196,17 +199,17 @@ public sealed class FileProcessorService : IFileProcessorService
                 await _uploadSemaphore.WaitAsync(ct);
                 try
                 {
-                    bool uploadSuccess = false;
+                    UploadResult uploadResult = new UploadResult { Success = false };
                     int retryCount = 0;
 
-                    while (!uploadSuccess && retryCount < _options.MaxRetryAttempts)
+                    while (!uploadResult.Success && retryCount < _options.MaxRetryAttempts)
                     {
-                        uploadSuccess = await _uploadService.UploadImageAsync(
+                        uploadResult = await _uploadService.UploadImageAsync(
                             compressedFilePath,
                             fileName,
                             ct);
 
-                        if (!uploadSuccess)
+                        if (!uploadResult.Success)
                         {
                             retryCount++;
                             if (retryCount < _options.MaxRetryAttempts)
@@ -219,8 +222,9 @@ public sealed class FileProcessorService : IFileProcessorService
                         }
                     }
 
-                    if (uploadSuccess)
+                    if (uploadResult.Success)
                     {
+                        await _updateHasuraService.UpdateHasuraProductAsync(uploadResult.S3Key!, ct);
                         File.Delete(compressedFilePath);
                         _logger.LogDebug("Successfully processed and uploaded {FileName}", fileName);
                     }

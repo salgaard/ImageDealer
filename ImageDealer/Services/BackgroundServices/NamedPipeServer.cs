@@ -17,13 +17,13 @@ namespace ImageDealer.Services.BackgroundServices
     public sealed class NamedPipeServer : BackgroundService
     {
         private readonly IHostApplicationLifetime _lifetime;
-        private readonly ImageDealerOptions _options;
+        private readonly ImageDealerConfiguration _options;
         private readonly ProcessingControllerService _processingController;
         private readonly ILogger<NamedPipeServer> _logger;
         private readonly StatusUpdateNotifier _statusNotifier;
 
         public NamedPipeServer(
-            ImageDealerOptions options,
+            ImageDealerConfiguration options,
             ProcessingControllerService controller,
             ILogger<NamedPipeServer> logger,
             IHostApplicationLifetime lifetime,
