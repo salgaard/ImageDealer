@@ -83,6 +83,13 @@ builder.Services.AddSingleton<NamedPipeServer>();
 builder.Services.AddHostedService<NamedPipeServer>(sp => sp.GetRequiredService<NamedPipeServer>());
 builder.Services.AddHostedService<ImageDealerBackgroundService>();
 
+// Conditional registration of the test images background service
+bool imageTestingEnabled = builder.Configuration.GetValue<bool>("Testing:Enabled");
+if (imageTestingEnabled)
+{
+    builder.Services.AddHostedService<TestImagesBackgroundService>();
+}
+
 // Build and run the host
 var host = builder.Build();
 

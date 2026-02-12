@@ -21,11 +21,10 @@ To build and run this solution, you need:
 
 #### 3. IDE (Recommended)
 Choose one:
-- **Visual Studio 2022** (v17.13+) with:
+- **Visual Studio 2022/2026** (v17.13+) with:
   - .NET desktop development workload
   - ASP.NET and web development workload
 - **Visual Studio Code** with C# Dev Kit extension
-- **JetBrains Rider** 2024.3+
 
 #### 4. Docker Desktop
 - Required for running MinIO and other containerized services
@@ -34,6 +33,9 @@ Choose one:
 #### 5. Keycloak Access
 - Valid Keycloak username and password
 - Required for authentication
+
+#### 6. Access to PI repository
+- Get the branch: christian/imagedealer-sandbox
 
 ## Getting Started
 
@@ -65,9 +67,12 @@ Choose one:
      minio/minio server /data --console-address ":9001"
 ```
 
-4. **Start the Trivision project containers**
-   
-   Start the docker containers from the Trivision project (currently reusing the same setup for convenience).
+4. **Start the PI containers**
+   - in the christian/imagedealer-sandbox branch
+   - in the root folder of the repository, run: 
+        - nu ./scripts/start_containers.nu
+        - nu ./scripts/import_to_containers.nu || might have to wait until the containers are fully up and running
+        - and maybe: cd services/hasura -> hasura migrate apply
 
 5. **Open the solution in Visual Studio**
    
