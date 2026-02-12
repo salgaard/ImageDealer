@@ -26,7 +26,7 @@ public sealed class FileProcessorService : IFileProcessorService
     private readonly SemaphoreSlim _uploadSemaphore;
     private readonly FileLogger _performanceLogger;
     private readonly StatusUpdateNotifier _statusNotifier;
-    private readonly IUpdateHasuraService _updateHasuraService;
+    private readonly IProductImageUpdateService _updateHasuraService;
 
     public FileProcessorService(
         ImageDealerConfiguration options,
@@ -35,7 +35,7 @@ public sealed class FileProcessorService : IFileProcessorService
         ILogger<FileProcessorService> logger,
         FileLogger performanceLogger,
         StatusUpdateNotifier statusUpdateNotifier,
-        IUpdateHasuraService updateHasuraService)
+        IProductImageUpdateService updateHasuraService)
     {
         _options = options;
         _compressionService = compressionService;
@@ -224,7 +224,7 @@ public sealed class FileProcessorService : IFileProcessorService
 
                     if (uploadResult.Success)
                     {
-                        await _updateHasuraService.UpdateHasuraProductAsync(uploadResult.S3Key!, ct);
+                        await _updateHasuraService.UpdateProductImagesAsync(uploadResult.S3Key!, ct);
                         File.Delete(compressedFilePath);
                         _logger.LogDebug("Successfully processed and uploaded {FileName}", fileName);
                     }

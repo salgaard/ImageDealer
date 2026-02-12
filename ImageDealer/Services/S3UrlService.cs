@@ -1,9 +1,10 @@
-﻿using System.Net.Http.Json;
-using ImageDealer.Models;
+﻿using ImageDealer.Models;
 using ImageDealer.Models.Keycloak;
 using JWT;
 using JWT.Serializers;
-using Shared;
+using Shared.Contracts.Responses;
+using Shared.Serialization;
+using System.Net.Http.Json;
 
 namespace ImageDealer.Services
 {
@@ -43,7 +44,7 @@ namespace ImageDealer.Services
                 }
 
                 var result = await response.Content.ReadFromJsonAsync<S3PresignedPost>(
-                    JsonSerializationOptions.Default,
+                    SharedJsonSerializerContext.Default.S3PresignedPost,
                     cancellationToken);
                 
                 if (result != null)

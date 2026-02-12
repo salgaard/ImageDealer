@@ -1,6 +1,6 @@
-﻿namespace S3UrlServer.Hasura
+﻿namespace S3UrlServer.Hasura.Mutations
 {
-    public static class Mutations
+    public static class ProductMutations
     {
         public const string UpdateProductImages = @"
             mutation UpdateProductImages(
@@ -21,6 +21,7 @@
                 },
                 _set: { images: $images }
               ) {
+                affected_rows
                 returning {
                   customer_id
                   line_id

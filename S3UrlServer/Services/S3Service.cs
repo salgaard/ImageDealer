@@ -1,6 +1,6 @@
 using Amazon.S3;
 using Amazon.S3.Model;
-using Shared;
+using Shared.Contracts.Responses;
 
 namespace S3UrlServer.Services;
 

@@ -1,7 +1,9 @@
 ﻿using ImageDealer.Models;
 using Microsoft.Extensions.FileSystemGlobbing;
 using Microsoft.Extensions.Logging;
-using Shared;
+using Shared.Contracts.NamedPipe;
+using Shared.Contracts.Responses;
+using Shared.Serialization;
 using System;
 using System.IO;
 using System.IO.Pipes;
@@ -185,17 +187,13 @@ namespace ImageDealer.Services.BackgroundServices
                         return GetStatusJson();
 
                     default:
-                        return JsonSerializer.Serialize(
-                            new { Success = false, Message = $"Unknown command: {command}" },
-                            JsonSerializationOptions.Default);
+                        return JsonHelper.Serialize(GenericResponse.Fail($"Unknown command: {command}"));
                 }
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error processing command: {Command}", command);
-                return JsonSerializer.Serialize(
-                    new { Success = false, Message = ex.Message },
-                    JsonSerializationOptions.Default);
+                return JsonHelper.Serialize(GenericResponse.Fail(ex.Message));
             }
         }
 
@@ -223,22 +221,24 @@ namespace ImageDealer.Services.BackgroundServices
                 }
             }
 
-            var status = new
+            var status = new StatusResponse
             {
                 Status = _processingController.IsAutoEnabled
                     ? "running: auto enabled"
                     : "running: auto disabled",
+
                 AutoEnabled = _processingController.IsAutoEnabled,
-                Folders = new
+
+                Folders = new FolderGroup
                 {
-                    Incoming = new { Files = GetFiles(_options.IncomingFolder) },
-                    Processing = new { Files = GetFiles(_options.ProcessingFolder) },
-                    Compressed = new { Files = GetFiles(_options.CompressedFolder) },
-                    Failed = new { Files = GetFiles(_options.FailedFolder) }
+                    Incoming = new FolderFiles { Files = GetFiles(_options.IncomingFolder) },
+                    Processing = new FolderFiles { Files = GetFiles(_options.ProcessingFolder) },
+                    Compressed = new FolderFiles { Files = GetFiles(_options.CompressedFolder) },
+                    Failed = new FolderFiles { Files = GetFiles(_options.FailedFolder) }
                 }
             };
 
-            return JsonSerializer.Serialize(status, JsonSerializationOptions.Default);
+            return JsonSerializer.Serialize(status, SharedJsonSerializerContext.Default.StatusResponse);
         }
 
         public override Task StartAsync(CancellationToken cancellationToken)

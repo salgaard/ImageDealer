@@ -1,8 +1,8 @@
 ﻿using System.Text.Json.Serialization;
 
-namespace S3UrlServer.Hasura
+namespace S3UrlServer.Hasura.Models.Responses
 {
-    public class UpdateProductImagesVariables
+    public class Product
     {
         [JsonPropertyName("customer_id")]
         public int CustomerId { get; set; }
@@ -17,9 +17,9 @@ namespace S3UrlServer.Hasura
         public int Cavity { get; set; }
 
         [JsonPropertyName("time")]
-        public DateTimeOffset Timestamp { get; set; }
+        public DateTimeOffset Time { get; set; }
 
         [JsonPropertyName("images")]
-        public List<string>? Images { get; set; }
+        public string[] Images { get; set; } = Array.Empty<string>();
     }
 }

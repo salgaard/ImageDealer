@@ -24,7 +24,7 @@ var logPath = Path.Combine(AppContext.BaseDirectory, "logs", "performance_test.l
 builder.Services.AddSingleton(new FileLogger(logPath));
 
 // Keycloak Configuration
-var secrets = KeycloakSecretsLoader.Load(builder.Configuration["KeycloakSecretsFilePath"] ?? "");
+var secrets = KeycloakSecretsLoader.Load(builder.Configuration["KeycloakSecretsFilePath"]!);
 builder.Services.Configure<KeycloakConfiguration>(configuration =>
 {
     builder.Configuration.GetSection(KeycloakConfiguration.SectionName).Bind(configuration);
@@ -61,11 +61,11 @@ builder.Services.AddHttpClient<IS3UrlService, S3UrlService>()
         client.Timeout = TimeSpan.FromSeconds(30);
     });
 
-builder.Services.AddHttpClient<IUpdateHasuraService, HasuraService>()
+builder.Services.AddHttpClient<IProductImageUpdateService, ProductImageUpdateService>()
     .AddHttpMessageHandler<KeycloakTokenHandler>()
     .ConfigureHttpClient(client =>
     {
-        client.BaseAddress = new Uri(builder.Configuration["Api:BaseAddress"] + builder.Configuration["Api:HasuraEndpoint"]);
+        client.BaseAddress = new Uri(builder.Configuration["Api:BaseAddress"] + builder.Configuration["Api:ProductsEndpoint"]);
         client.Timeout = TimeSpan.FromSeconds(30);
     });
 

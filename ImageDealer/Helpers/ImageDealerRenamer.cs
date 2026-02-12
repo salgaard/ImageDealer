@@ -75,9 +75,9 @@ namespace ImageDealer.Helpers
         // Helper to hold the parsed data
         private class ProductData
         {
-            public string LaneId { get; set; }
-            public string CavityId { get; set; }
-            public string DateTime { get; set; }
+            public string LaneId { get; set; } = string.Empty;
+            public string CavityId { get; set; } = string.Empty;
+            public string DateTime { get; set; } = string.Empty;
         }
 
         private static List<ProductData> ParseProductData()

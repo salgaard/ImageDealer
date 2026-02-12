@@ -1,6 +1,6 @@
 ﻿using System;
 
-namespace Shared
+namespace Shared.Contracts.NamedPipe
 {
     public static class PipeProtocol
     {

@@ -1,6 +1,7 @@
 ﻿using ImageDealer.Models.Keycloak;
 using System.Text.Json;
 using ImageDealer.Models;
+using ImageDealer.Serialization;
 
 namespace ImageDealer.Services
 {
@@ -56,7 +57,7 @@ namespace ImageDealer.Services
             }
 
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-            var token = JsonSerializer.Deserialize<TokenResponse>(responseBody, JsonSerializationOptions.Default);
+            var token = JsonSerializer.Deserialize(responseBody, AppJsonSerializerContext.Default.TokenResponse);
 
             if (token == null || string.IsNullOrEmpty(token.AccessToken))
             {
@@ -95,7 +96,7 @@ namespace ImageDealer.Services
             }
 
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
-            var token = JsonSerializer.Deserialize<TokenResponse>(responseBody, JsonSerializationOptions.Default);
+            var token = JsonSerializer.Deserialize(responseBody, AppJsonSerializerContext.Default.TokenResponse);
 
             if (token == null || string.IsNullOrEmpty(token.AccessToken))
             {

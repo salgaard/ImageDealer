@@ -5,6 +5,7 @@ using System.Text.Json;
 
 [Route("api/[controller]")]
 [ApiController]
+[Authorize]
 public class S3UrlController : ControllerBase
 {
     private readonly IS3Service _s3Service;
@@ -18,7 +19,6 @@ public class S3UrlController : ControllerBase
         _userContext = userContext;
     }
 
-    [Authorize]
     [HttpGet("get-upload-url")]
     public IActionResult GetUploadUrl()
     {

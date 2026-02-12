@@ -4,7 +4,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Shared
+namespace Shared.Contracts.NamedPipe
 {
     public class StreamString
     {

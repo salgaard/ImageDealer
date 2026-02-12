@@ -1,13 +1,15 @@
-﻿using System;
+﻿using ImageDealerUI.Models;
+using ImageDealerUI.Services;
+using Microsoft.Extensions.Logging;
+using Shared.Contracts.Responses;
+using Shared.Serialization;
+using System;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
-using ImageDealerUI.Models;
-using ImageDealerUI.Services;
-using Microsoft.Extensions.Logging;
 
 namespace ImageDealerUI
 {
@@ -80,8 +82,8 @@ namespace ImageDealerUI
         {
             try
             {
-                var data = ParseStatus(payload);
-                await Dispatcher.InvokeAsync(() => ApplyParsedDataToUI(data));
+                var status = JsonSerializer.Deserialize(payload, SharedJsonSerializerContext.Default.StatusResponse);
+                await Dispatcher.InvokeAsync(() => ApplyParsedDataToUI(status!));
             }
             catch (Exception ex)
             {
@@ -104,8 +106,8 @@ namespace ImageDealerUI
                     return;
                 }
 
-                var data = ParseStatus(responseRaw);
-                await Dispatcher.InvokeAsync(() => ApplyParsedDataToUI(data));
+                var status = JsonSerializer.Deserialize(responseRaw, SharedJsonSerializerContext.Default.StatusResponse);
+                await Dispatcher.InvokeAsync(() => ApplyParsedDataToUI(status!));
             }
             catch (Exception ex)
             {
@@ -114,50 +116,17 @@ namespace ImageDealerUI
             }
         }
 
-        private StatusData ParseStatus(string json)
+        private void ApplyParsedDataToUI(StatusResponse statusResponse)
         {
-            var data = new StatusData();
+            StatusText.Text = statusResponse.Status;
 
-            try
-            {
-                using var doc = JsonDocument.Parse(json);
-                var root = doc.RootElement;
+            StartAutoButton.IsEnabled = !statusResponse.AutoEnabled;
+            StopAutoButton.IsEnabled = statusResponse.AutoEnabled;
 
-                data.Status = root.TryGetProperty("Status", out var status)
-                    ? status.GetString() ?? "Unknown"
-                    : "Unknown";
-
-                data.AutoEnabled = root.TryGetProperty("AutoEnabled", out var auto)
-                    && auto.GetBoolean();
-
-                if (root.TryGetProperty("Folders", out var folders))
-                {
-                    data.Incoming = GetFilesFromFolder(folders, "Incoming");
-                    data.Processing = GetFilesFromFolder(folders, "Processing");
-                    data.Compressed = GetFilesFromFolder(folders, "Compressed");
-                    data.Failed = GetFilesFromFolder(folders, "Failed");
-                }
-            }
-            catch (JsonException ex)
-            {
-                _logger?.LogError(ex, "Invalid JSON response");
-                data.Status = "Invalid server response";
-            }
-
-            return data;
-        }
-
-        private void ApplyParsedDataToUI(StatusData data)
-        {
-            StatusText.Text = data.Status;
-
-            StartAutoButton.IsEnabled = !data.AutoEnabled;
-            StopAutoButton.IsEnabled = data.AutoEnabled;
-
-            UpdateCollection(_incomingFiles, data.Incoming);
-            UpdateCollection(_processingFiles, data.Processing);
-            UpdateCollection(_compressedFiles, data.Compressed);
-            UpdateCollection(_failedFiles, data.Failed);
+            UpdateCollection(_incomingFiles, statusResponse.Folders.Incoming.Files);
+            UpdateCollection(_processingFiles, statusResponse.Folders.Processing.Files);
+            UpdateCollection(_compressedFiles, statusResponse.Folders.Compressed.Files);
+            UpdateCollection(_failedFiles, statusResponse.Folders.Failed.Files);
         }
 
         private static void UpdateCollection(ObservableCollection<string> collection, string[]? items)
@@ -166,16 +135,6 @@ namespace ImageDealerUI
             if (items == null) return;
             foreach (var item in items)
                 collection.Add(item);
-        }
-
-        private static string[] GetFilesFromFolder(JsonElement folders, string folderName)
-        {
-            if (!folders.TryGetProperty(folderName, out var folder)) return Array.Empty<string>();
-            if (!folder.TryGetProperty("Files", out var files)) return Array.Empty<string>();
-            return files.EnumerateArray()
-                        .Select(f => f.GetString() ?? "")
-                        .Where(f => !string.IsNullOrWhiteSpace(f))
-                        .ToArray();
         }
 
         private void ClearAllLists()
@@ -195,16 +154,6 @@ namespace ImageDealerUI
 
             _cts.Dispose();
             base.OnClosed(e);
-        }
-
-        private class StatusData
-        {
-            public string Status { get; set; } = "Unknown";
-            public bool AutoEnabled { get; set; }
-            public string[]? Incoming { get; set; }
-            public string[]? Processing { get; set; }
-            public string[]? Compressed { get; set; }
-            public string[]? Failed { get; set; }
         }
     }
 }

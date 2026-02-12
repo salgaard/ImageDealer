@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using ImageDealerUI.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Shared;
+using Shared.Contracts.NamedPipe;
 
 namespace ImageDealerUI.Services
 {
