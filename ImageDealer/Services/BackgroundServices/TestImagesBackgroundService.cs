@@ -50,11 +50,13 @@ namespace ImageDealer.Services.BackgroundServices
 
         private IReadOnlyList<FileInfo> GetTestImages()
         {
+            var basePath = Directory.GetCurrentDirectory();
             var testImagesPath = _configuration.GetValue<string>("Testing:TestImagesPath");
-            if (!Directory.Exists(testImagesPath))
+            var combined = Path.Combine(basePath, testImagesPath!);
+            if (!Directory.Exists(combined))
                 return Array.Empty<FileInfo>();
 
-            var files = new DirectoryInfo(testImagesPath)
+            var files = new DirectoryInfo(combined)
                 .GetFiles()
                 .OrderBy(f => f.CreationTimeUtc)
                 .ToList();

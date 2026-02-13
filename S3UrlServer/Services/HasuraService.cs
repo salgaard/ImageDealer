@@ -38,7 +38,8 @@ namespace S3UrlServer.Services
                 Query = mutation,
                 Variables = variables
             };
-            var json = JsonSerializer.Serialize(requestBody, AppJsonSerializerContext.Default.GraphQLRequestUpdateProductImagesVariables);
+
+            var json = JsonSerializer.Serialize(requestBody, AppJsonSerializerContext.Default.Options);
 
             _logger.LogDebug("Executing GraphQL mutation");
 

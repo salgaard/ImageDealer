@@ -9,6 +9,10 @@ using System.Text.Json.Serialization;
 
 namespace S3UrlServer.Serialization
 {
+    [JsonSerializable(typeof(GraphQLRequest<InsertProductVariables>))]
+    [JsonSerializable(typeof(GraphQLResponse<InsertProductResponse>))]
+    [JsonSerializable(typeof(InsertProductResponse))]
+    [JsonSerializable(typeof(InsertProductsResult))]
     [JsonSerializable(typeof(GraphQLRequest<UpdateProductImagesVariables>))]
     [JsonSerializable(typeof(GraphQLResponse<UpdateProductImagesResponse>))]
     [JsonSerializable(typeof(GraphQLError))]
@@ -17,6 +21,7 @@ namespace S3UrlServer.Serialization
     [JsonSerializable(typeof(UpdateProductImagesResponse))]
     [JsonSerializable(typeof(UpdateProductsResult))]
     [JsonSerializable(typeof(Product))]
+    [JsonSerializable(typeof(Product[]))]
     [JsonSerializable(typeof(List<Product>))]
     [JsonSerializable(typeof(ProductImageUpdateResult))]
     [JsonSerializable(typeof(Dictionary<string, object>))]

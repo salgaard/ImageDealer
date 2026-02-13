@@ -107,17 +107,26 @@ namespace ImageDealer.Services
 
         private async Task LoginAsync(CancellationToken cancellationToken)
         {
+            try
+            {
+
+                var token = await _keycloakService.AuthenticateAsync(
+                    _options.Username,
+                    _options.Password,
+                    cancellationToken);
+
+                _currentToken = token;
+                _expiresAt = DateTime.UtcNow.AddSeconds(token.ExpiresIn);
+
+                _logger.LogInformation("Authenticated successfully. Token expires at: {ExpiresAt}", _expiresAt);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to authenticate with Keycloak");
+                throw;
+            }
             _logger.LogInformation("Authenticating: {Username}", _options.Username);
 
-            var token = await _keycloakService.AuthenticateAsync(
-                _options.Username,
-                _options.Password,
-                cancellationToken);
-
-            _currentToken = token;
-            _expiresAt = DateTime.UtcNow.AddSeconds(token.ExpiresIn);
-
-            _logger.LogInformation("Authenticated successfully. Token expires at: {ExpiresAt}", _expiresAt);
         }
 
         private bool IsTokenExpired()

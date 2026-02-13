@@ -1,6 +1,9 @@
+# CURRENTLY ONLY FOR TESTING PURPOSES, NOT FINAL README
+# ONLY LOCAL DEVELOPMENT INSTRUCTIONS, NOT DEPLOYMENT INSTRUCTIONS
+
 # Image Management System
 
-Automated image compression and synchronization system for product images from vision computers to Amazon S3.
+Automated image compression and synchronization system for product images from vision computers to Amazon S3. 
 
 ---
 
@@ -35,7 +38,7 @@ Choose one:
 - Required for authentication
 
 #### 6. Access to PI repository
-- Get the branch: christian/imagedealer-sandbox
+- Clone the repo and use the branch: christian/imagedealer-sandbox
 
 ## Getting Started
 
@@ -46,7 +49,7 @@ Choose one:
    git clone https://github.com/trivision-christian/ImageDealer.git
 ```
 
-2. **Configure Keycloak credentials**
+2. **Configure Keycloak Production Line credentials**
    
    Create a file at the root folder of the repository named `keycloak_secrets.txt`(ignored by git) and add the following lines:
 ```
@@ -71,12 +74,21 @@ Choose one:
    - in the christian/imagedealer-sandbox branch
    - in the root folder of the repository, run: 
         - nu ./scripts/start_containers.nu
-        - nu ./scripts/import_to_containers.nu || might have to wait until the containers are fully up and running
-        - and maybe: cd services/hasura -> hasura migrate apply
+        - wait until the containers are fully up and running
+        - nu ./scripts/import_to_containers.nu
 
 5. **Open the solution in Visual Studio**
    
    Open the `.sln` file from the project root directory.
+
+7. **Ensure Testing is Enabled**
+
+   The easiest way to test the solution locally, is to enable testing in the `appsettings.Development.json` file of the ImageDealer project:
+   ```
+       "Testing": {
+        "Enabled": true
+   ```
+   This will make the ImageDealer copy images from the TestImages folder into the incoming folder for processing, with an interval chosen in config file as well.
 
 6. **Build the solution**
    
@@ -98,13 +110,13 @@ Choose one:
 
 9. **Test the image processing**
    
-   - Add some images to the `C:\ImageManagement\incoming` folder
    - Watch them get automatically compressed and uploaded to S3 (MinIO)
    - Monitor the service status in the UI
    - Access the MinIO console at http://localhost:9001
      - Username: `minioadmin`
      - Password: `minioadmin`
    - View uploaded images in the `images` bucket
+   - Check hasura : http://localhost:9695/console/data/default/schema/public/tables/products/browse and see the images field populated with S3 URLs
 
 
 ## Table of Contents
