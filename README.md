@@ -116,7 +116,7 @@ Choose one:
      - Username: `minioadmin`
      - Password: `minioadmin`
    - View uploaded images in the `images` bucket
-   - Check hasura : http://localhost:9695/console/data/default/schema/public/tables/products/browse and see the images field populated with S3 URLs
+   - Check hasura : [hasura test product search](http://localhost:9695/console/data/default/schema/public/tables/products/browse?filter=customer_id%3B%24eq%3B7&filter=line_id%3B%24eq%3B113&filter=time%3B%24eq%3B2026-02-08T23%3A58%3A55.003%2B00%3A00&filter=product_type_name%3B%24eq%3BTest+Product) and see the images field populated with S3 URLs
 
 
 ## Table of Contents
