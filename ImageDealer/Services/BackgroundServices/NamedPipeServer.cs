@@ -17,7 +17,6 @@ namespace ImageDealer.Services.BackgroundServices;
 
 public sealed class NamedPipeServer : BackgroundService
 {
-    private readonly IHostApplicationLifetime _lifetime;
     private readonly ImageDealerConfiguration _options;
     private readonly ProcessingControllerService _processingController;
     private readonly ILogger<NamedPipeServer> _logger;
@@ -27,26 +26,32 @@ public sealed class NamedPipeServer : BackgroundService
         ImageDealerConfiguration options,
         ProcessingControllerService controller,
         ILogger<NamedPipeServer> logger,
-        IHostApplicationLifetime lifetime,
         StatusUpdateNotifier statusNotifier)
     {
         _options = options;
         _processingController = controller;
         _logger = logger;
-        _lifetime = lifetime;
         _statusNotifier = statusNotifier;
+    }
+
+    public override Task StartAsync(CancellationToken ct)
+    {
+        _logger.LogInformation("NamedPipeServer starting");
+        return base.StartAsync(ct);
+    }
+
+    public override Task StopAsync(CancellationToken ct)
+    {
+        _logger.LogInformation("NamedPipeServer stopping");
+        return base.StopAsync(ct);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _logger.LogInformation("NamedPipeServer starting");
         int failures = 0;
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            var outbound = Channel.CreateUnbounded<string>(
-                new UnboundedChannelOptions { SingleReader = true });
-
             using var pipe = new NamedPipeServerStream(
                 _options.NamedPipeName,
                 PipeDirection.InOut,
@@ -57,34 +62,14 @@ public sealed class NamedPipeServer : BackgroundService
             try
             {
                 _logger.LogInformation("Waiting for client on pipe '{Name}'", _options.NamedPipeName);
-                await pipe.WaitForConnectionAsync(stoppingToken);
+                await pipe.WaitForConnectionAsync(stoppingToken).ConfigureAwait(false);
                 _logger.LogInformation("Client connected");
+
                 failures = 0;
 
-                var ss = new StreamString(pipe);
+                await RunConnectionAsync(new StreamString(pipe), stoppingToken).ConfigureAwait(false);
 
-                EventHandler<StatusUpdateEventArgs> onStatusUpdate = (_, _) =>
-                    outbound.Writer.TryWrite(JsonHelper.Serialize(PipeProtocol.Push(BuildStatusJson())));
-
-                _statusNotifier.StatusUpdateRequested += onStatusUpdate;
-
-                try
-                {
-                    var writeTask = RunWriteLoopAsync(ss, outbound, stoppingToken);
-
-                    outbound.Writer.TryWrite(JsonHelper.Serialize(PipeProtocol.Push(BuildStatusJson())));
-
-                    await RunRequestLoopAsync(ss, outbound, stoppingToken);
-
-                    outbound.Writer.TryComplete();
-                    await writeTask;
-                }
-                finally
-                {
-                    _statusNotifier.StatusUpdateRequested -= onStatusUpdate;
-                }
-
-                _logger.LogInformation("Client disconnected cleanly");
+                _logger.LogInformation("Client disconnected");
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -93,24 +78,55 @@ public sealed class NamedPipeServer : BackgroundService
             catch (Exception ex)
             {
                 failures++;
-                _logger.LogWarning(ex, "Pipe server error (attempt {N})", failures);
-                await Task.Delay(GetRetryDelay(failures), stoppingToken);
+                _logger.LogWarning(ex, "Pipe server error (attempt {N}), reconnecting", failures);
+                await Task.Delay(GetRetryDelay(failures), stoppingToken).ConfigureAwait(false);
             }
         }
 
         _logger.LogInformation("NamedPipeServer stopped");
     }
 
-    private async Task RunRequestLoopAsync(
-        StreamString ss,
-        Channel<string> outbound,
-        CancellationToken ct)
+    private async Task RunConnectionAsync(StreamString ss, CancellationToken stoppingToken)
+    {
+        using var connectionCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+
+        var outbound = Channel.CreateUnbounded<string>(
+            new UnboundedChannelOptions { SingleReader = true });
+
+        EventHandler<StatusUpdateEventArgs> onStatusUpdate = (_, _) =>
+            outbound.Writer.TryWrite(JsonHelper.Serialize(PipeProtocol.Push(BuildStatusJson())));
+
+        _statusNotifier.StatusUpdateRequested += onStatusUpdate;
+
+        try
+        {
+            var requestTask = RunRequestLoopAsync(ss, outbound, connectionCts.Token);
+            var writeTask = RunWriteLoopAsync(ss, outbound, connectionCts.Token);
+
+            _ = requestTask.ContinueWith(_ => connectionCts.Cancel(), CancellationToken.None);
+            _ = writeTask.ContinueWith(_ => connectionCts.Cancel(), CancellationToken.None);
+
+            _statusNotifier.RequestStatusUpdateIfNeeded();
+
+            await requestTask.ConfigureAwait(false);
+
+            outbound.Writer.TryComplete();
+            await writeTask.ConfigureAwait(false);
+        }
+        finally
+        {
+            connectionCts.Cancel();
+            _statusNotifier.StatusUpdateRequested -= onStatusUpdate;
+        }
+    }
+
+    private async Task RunRequestLoopAsync(StreamString ss, Channel<string> outbound, CancellationToken ct)
     {
         try
         {
             while (!ct.IsCancellationRequested)
             {
-                var raw = await ss.ReadStringAsync(ct);
+                var raw = await ss.ReadStringAsync(ct).ConfigureAwait(false);
                 if (raw is null) break;
 
                 var msg = JsonHelper.Deserialize<PipeMessage>(raw);
@@ -122,37 +138,42 @@ public sealed class NamedPipeServer : BackgroundService
 
                 _logger.LogInformation("Processing command '{Command}' (id={Id})", msg.Payload, msg.Id);
 
-                var responsePayload = await ProcessCommandAsync(msg.Payload, ct);
-
+                var responsePayload = ProcessCommand(msg.Payload);
                 var response = PipeProtocol.Response(msg.Id!, responsePayload);
-                await outbound.Writer.WriteAsync(JsonHelper.Serialize(response), ct);
+
+                await outbound.Writer.WriteAsync(JsonHelper.Serialize(response), ct).ConfigureAwait(false);
             }
         }
+        catch (OperationCanceledException) { }
         catch (IOException ex)
         {
-            _logger.LogDebug(ex, "Request loop ended (client likely disconnected)");
+            _logger.LogDebug(ex, "Request loop ended (client disconnected)");
         }
-        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Request loop exited unexpectedly");
+        }
     }
 
-    private async Task RunWriteLoopAsync(
-        StreamString ss,
-        Channel<string> outbound,
-        CancellationToken ct)
+    private async Task RunWriteLoopAsync(StreamString ss, Channel<string> outbound, CancellationToken ct)
     {
         try
         {
             await foreach (var frame in outbound.Reader.ReadAllAsync(ct))
-                await ss.WriteStringAsync(frame, ct);
-        }
-        catch (IOException ex)
-        {
-            _logger.LogDebug(ex, "Write loop ended (client likely disconnected)");
+                await ss.WriteStringAsync(frame, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }
+        catch (IOException ex)
+        {
+            _logger.LogDebug(ex, "Write loop ended (client disconnected)");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Write loop exited unexpectedly");
+        }
     }
 
-    private async Task<string> ProcessCommandAsync(string command, CancellationToken ct)
+    private string ProcessCommand(string command)
     {
         try
         {
@@ -185,12 +206,11 @@ public sealed class NamedPipeServer : BackgroundService
 
     private string BuildStatusJson()
     {
-        var basePath = _options.BasePath;
         string[] extensions = { ".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif", ".jxl" };
 
         string[] GetFiles(string folder)
         {
-            var path = Path.Combine(basePath, folder);
+            var path = Path.Combine(_options.BasePath, folder);
             if (!Directory.Exists(path)) return Array.Empty<string>();
 
             try
@@ -226,16 +246,4 @@ public sealed class NamedPipeServer : BackgroundService
 
     private static int GetRetryDelay(int failures) =>
         Math.Min(1000 * (1 << Math.Min(failures, 6)), 30_000);
-
-    public override Task StartAsync(CancellationToken ct)
-    {
-        _logger.LogInformation("Named Pipe Server is starting");
-        return base.StartAsync(ct);
-    }
-
-    public override Task StopAsync(CancellationToken ct)
-    {
-        _logger.LogInformation("Named Pipe Server is stopping");
-        return base.StopAsync(ct);
-    }
 }

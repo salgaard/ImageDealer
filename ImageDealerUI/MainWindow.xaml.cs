@@ -1,5 +1,4 @@
-﻿using ImageDealerUI.Models;
-using ImageDealerUI.Services;
+﻿using ImageDealerUI.Services;
 using Microsoft.Extensions.Logging;
 using Shared.Contracts.Responses;
 using Shared.Serialization;
@@ -41,18 +40,16 @@ public partial class MainWindow : Window
         _pipeClient.Start();
     }
 
-    // ── Button handlers ──────────────────────────────────────────────────────
-
     private void RefreshButton_Click(object sender, RoutedEventArgs e)
         => _ = RefreshStatusAsync();
 
     private void StartAutoButton_Click(object sender, RoutedEventArgs e)
-        => _ = SendCommandAndRefreshAsync("start-auto", StartAutoButton, "Starting auto processing…");
+        => _ = SendCommandAsync("start-auto", StartAutoButton, "Starting auto processing…");
 
     private void StopAutoButton_Click(object sender, RoutedEventArgs e)
-        => _ = SendCommandAndRefreshAsync("stop-auto", StopAutoButton, "Stopping auto processing…");
+        => _ = SendCommandAsync("stop-auto", StopAutoButton, "Stopping auto processing…");
 
-    private async Task SendCommandAndRefreshAsync(string command, FrameworkElement button, string pendingText)
+    private async Task SendCommandAsync(string command, FrameworkElement button, string pendingText)
     {
         button.IsEnabled = false;
         StatusText.Text = pendingText;
@@ -60,7 +57,7 @@ public partial class MainWindow : Window
         try
         {
             var raw = await _pipeClient.SendCommandAsync(command, ct: _cts.Token);
-            ApplyStatusJson(raw);
+            ApplyStatus(ParseStatus(raw));
         }
         catch (TimeoutException)
         {
@@ -83,7 +80,7 @@ public partial class MainWindow : Window
         try
         {
             var raw = await _pipeClient.SendCommandAsync("status", ct: _cts.Token);
-            ApplyStatusJson(raw);
+            ApplyStatus(ParseStatus(raw));
         }
         catch (TimeoutException)
         {
@@ -97,36 +94,37 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnPushReceived(string payload) => ApplyStatusJson(payload);
-
-    private void ApplyStatusJson(string? json)
+    private void OnPushReceived(string payload)
     {
-        if (string.IsNullOrWhiteSpace(json))
+        StatusResponse? status;
+
+        try { status = ParseStatus(payload); }
+        catch (Exception ex)
         {
-            Dispatcher.InvokeAsync(() =>
-            {
-                StatusText.Text = "Server not responding";
-                StartAutoButton.IsEnabled = false;
-                StopAutoButton.IsEnabled = false;
-                ClearAllLists();
-            });
+            _logger.LogError(ex, "Failed to deserialize push payload");
             return;
         }
 
-        try
-        {
-            var status = JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.StatusResponse);
-            if (status is not null)
-                Dispatcher.InvokeAsync(() => ApplyStatusToUI(status));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to deserialize status payload");
-        }
+        Dispatcher.InvokeAsync(() => ApplyStatus(status));
     }
 
-    private void ApplyStatusToUI(StatusResponse status)
+    private static StatusResponse? ParseStatus(string? json)
     {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        return JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.StatusResponse);
+    }
+
+    private void ApplyStatus(StatusResponse? status)
+    {
+        if (status is null)
+        {
+            StatusText.Text = "Server not responding";
+            StartAutoButton.IsEnabled = false;
+            StopAutoButton.IsEnabled = false;
+            ClearAllLists();
+            return;
+        }
+
         StatusText.Text = status.Status;
 
         StartAutoButton.IsEnabled = !status.AutoEnabled;

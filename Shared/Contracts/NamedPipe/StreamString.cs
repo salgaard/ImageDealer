@@ -1,64 +1,49 @@
 ﻿using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace Shared.Contracts.NamedPipe
+namespace Shared.Contracts.NamedPipe;
+
+public sealed class StreamString
 {
-    public class StreamString
+    private static readonly Encoding Encoding = Encoding.UTF8;
+
+    private readonly Stream _stream;
+
+    public StreamString(Stream stream)
     {
-        private readonly Stream _stream;
-        private readonly Encoding _encoding = Encoding.Unicode;
-
-        public StreamString(Stream stream)
-        {
-            _stream = stream ?? throw new ArgumentNullException(nameof(stream));
-        }
-
-        public async Task<string?> ReadStringAsync(CancellationToken cancellationToken = default)
-        {
-            var lengthBytes = new byte[2];
-            int bytesRead = await ReadExactlyAsync(lengthBytes, cancellationToken).ConfigureAwait(false);
-            if (bytesRead == 0) return null;
-
-            int len = (lengthBytes[0] << 8) + lengthBytes[1];
-            if (len == 0) return string.Empty;
-
-            var buffer = new byte[len];
-            bytesRead = await ReadExactlyAsync(buffer, cancellationToken).ConfigureAwait(false);
-
-            return _encoding.GetString(buffer, 0, bytesRead);
-        }
-
-        public async Task WriteStringAsync(string value, CancellationToken cancellationToken = default)
-        {
-            var buffer = _encoding.GetBytes(value ?? string.Empty);
-            if (buffer.Length > ushort.MaxValue) throw new ArgumentException("String too long", nameof(value));
-
-            byte hi = (byte)(buffer.Length >> 8);
-            byte lo = (byte)(buffer.Length & 0xFF);
-
-            await _stream.WriteAsync(new[] { hi, lo }, 0, 2, cancellationToken).ConfigureAwait(false);
-            await _stream.WriteAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false);
-            await _stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-        }
-
-        private async Task<int> ReadExactlyAsync(byte[] buffer, CancellationToken cancellationToken)
-        {
-            int offset = 0;
-            int remaining = buffer.Length;
-
-            while (remaining > 0)
-            {
-                int n = await _stream.ReadAsync(buffer, offset, remaining, cancellationToken).ConfigureAwait(false);
-                if (n == 0) break;
-                offset += n;
-                remaining -= n;
-            }
-
-            return offset;
-        }
+        _stream = stream ?? throw new ArgumentNullException(nameof(stream));
     }
 
+    public async Task<string> ReadStringAsync(CancellationToken ct = default)
+    {
+        var header = new byte[2];
+        await _stream.ReadExactlyAsync(header, ct).ConfigureAwait(false);
+
+        int length = BinaryPrimitives.ReadUInt16BigEndian(header);
+        if (length == 0) return string.Empty;
+
+        var body = new byte[length];
+        await _stream.ReadExactlyAsync(body, ct).ConfigureAwait(false);
+
+        return Encoding.GetString(body);
+    }
+
+    public async Task WriteStringAsync(string value, CancellationToken ct = default)
+    {
+        var body = Encoding.GetBytes(value ?? string.Empty);
+
+        if (body.Length > ushort.MaxValue)
+            throw new ArgumentException($"Encoded string exceeds maximum frame size of {ushort.MaxValue} bytes.", nameof(value));
+
+        var frame = new byte[2 + body.Length];
+        BinaryPrimitives.WriteUInt16BigEndian(frame, (ushort)body.Length);
+        body.CopyTo(frame, 2);
+
+        await _stream.WriteAsync(frame, ct).ConfigureAwait(false);
+        await _stream.FlushAsync(ct).ConfigureAwait(false);
+    }
 }

@@ -12,44 +12,21 @@ using System.Threading.Tasks;
 
 namespace ImageDealerUI.Services;
 
-/// <summary>
-/// Persistent named-pipe client with automatic reconnection.
-///
-/// • Uses a message envelope with correlation IDs so request/response matching
-///   is by ID, not by position — safe even if the server ever pipelines responses.
-/// • Push messages (server-initiated status updates) are delivered via <see cref="PushReceived"/>.
-/// • Implements <see cref="IAsyncDisposable"/> for clean shutdown.
-/// </summary>
 public sealed class NamedPipeClient : IAsyncDisposable
 {
-    // ── Config ───────────────────────────────────────────────────────────────
-
     private static readonly TimeSpan DefaultCommandTimeout = TimeSpan.FromSeconds(5);
-
-    // ── State ────────────────────────────────────────────────────────────────
 
     private readonly ILogger<NamedPipeClient>? _logger;
     private readonly NamedPipeOptions _options;
 
-    /// <summary>Outbound wire strings waiting to be written to the pipe.</summary>
     private readonly Channel<string> _outbound = Channel.CreateUnbounded<string>(
         new UnboundedChannelOptions { SingleReader = true });
 
-    /// <summary>
-    /// Live requests keyed by their correlation ID.
-    /// ConcurrentDictionary because SendCommandAsync and the read-loop run on different threads.
-    /// </summary>
     private readonly ConcurrentDictionary<string, TaskCompletionSource<string?>> _pending = new();
 
     private CancellationTokenSource? _cts;
     private Task? _backgroundTask;
 
-    // ── Public API ───────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Raised on the thread-pool when the server sends an unsolicited Push message.
-    /// The argument is the raw JSON payload.
-    /// </summary>
     public event Action<string>? PushReceived;
 
     public NamedPipeClient(NamedPipeOptions options, ILogger<NamedPipeClient>? logger = null)
@@ -80,8 +57,8 @@ public sealed class NamedPipeClient : IAsyncDisposable
 
         try
         {
-            await _outbound.Writer.WriteAsync(JsonHelper.Serialize(msg), ct);
-            return await tcs.Task.WaitAsync(timeout ?? DefaultCommandTimeout, ct);
+            await _outbound.Writer.WriteAsync(JsonHelper.Serialize(msg), ct).ConfigureAwait(false);
+            return await tcs.Task.WaitAsync(timeout ?? DefaultCommandTimeout, ct).ConfigureAwait(false);
         }
         catch (TimeoutException)
         {
@@ -106,7 +83,7 @@ public sealed class NamedPipeClient : IAsyncDisposable
 
         _cts.Cancel();
 
-        try { if (_backgroundTask is not null) await _backgroundTask; }
+        try { if (_backgroundTask is not null) await _backgroundTask.ConfigureAwait(false); }
         catch (OperationCanceledException) { }
 
         _cts.Dispose();
@@ -123,8 +100,6 @@ public sealed class NamedPipeClient : IAsyncDisposable
 
         while (!stopping.IsCancellationRequested)
         {
-            using var connectionCts = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-
             using var pipe = new NamedPipeClientStream(
                 ".", _options.Name,
                 PipeDirection.InOut,
@@ -134,18 +109,12 @@ public sealed class NamedPipeClient : IAsyncDisposable
             try
             {
                 _logger?.LogDebug("Connecting to pipe '{Name}'…", _options.Name);
-                await pipe.ConnectAsync(connectionCts.Token);
+                await pipe.ConnectAsync(stopping).ConfigureAwait(false);
                 _logger?.LogInformation("Pipe connected");
 
                 failures = 0;
-                var ss = new StreamString(pipe);
 
-                var reader = RunReadLoopAsync(ss, connectionCts.Token);
-                var writer = RunWriteLoopAsync(ss, connectionCts.Token);
-
-                await Task.WhenAny(reader, writer);
-                connectionCts.Cancel();
-                await Task.WhenAll(reader, writer);
+                await RunConnectionAsync(new StreamString(pipe), stopping).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
@@ -158,16 +127,33 @@ public sealed class NamedPipeClient : IAsyncDisposable
             }
             finally
             {
-                connectionCts.Cancel();
                 FailAllPending(new Exception("Pipe connection lost."));
             }
 
-            var delay = GetRetryDelay(failures);
-            _logger?.LogDebug("Reconnecting in {Ms} ms…", delay);
-            await Task.Delay(delay, stopping).ConfigureAwait(false);
+            await Task.Delay(GetRetryDelay(failures), stopping).ConfigureAwait(false);
         }
 
         _logger?.LogInformation("NamedPipeClient stopped");
+    }
+
+    private async Task RunConnectionAsync(StreamString ss, CancellationToken stopping)
+    {
+        using var connectionCts = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+
+        try
+        {
+            var reader = RunReadLoopAsync(ss, connectionCts.Token);
+            var writer = RunWriteLoopAsync(ss, connectionCts.Token);
+
+            _ = reader.ContinueWith(_ => connectionCts.Cancel(), CancellationToken.None);
+            _ = writer.ContinueWith(_ => connectionCts.Cancel(), CancellationToken.None);
+
+            await Task.WhenAll(reader, writer).ConfigureAwait(false);
+        }
+        finally
+        {
+            connectionCts.Cancel();
+        }
     }
 
     private async Task RunReadLoopAsync(StreamString ss, CancellationToken ct)
@@ -176,7 +162,7 @@ public sealed class NamedPipeClient : IAsyncDisposable
         {
             while (!ct.IsCancellationRequested)
             {
-                var raw = await ss.ReadStringAsync(ct);
+                var raw = await ss.ReadStringAsync(ct).ConfigureAwait(false);
                 if (raw is null) break;
 
                 var msg = JsonHelper.Deserialize<PipeMessage>(raw);
@@ -218,7 +204,7 @@ public sealed class NamedPipeClient : IAsyncDisposable
         try
         {
             await foreach (var frame in _outbound.Reader.ReadAllAsync(ct))
-                await ss.WriteStringAsync(frame, ct);
+                await ss.WriteStringAsync(frame, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
