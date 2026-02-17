@@ -18,7 +18,7 @@ namespace ImageDealer.Services
         private readonly ImageDealerConfiguration _options;
         private readonly ProcessingControllerService _processingController;
         private readonly StatusUpdateNotifier _statusNotifier;
-        private readonly SemaphoreSlim _signal = new(1, 1);
+        private readonly SemaphoreSlim _signal = new(0, 1);
         private FileSystemWatcher? _watcher;
 
         public ImageDealerBackgroundService(
@@ -43,6 +43,8 @@ namespace ImageDealer.Services
 
             Task signalWaitTask = _signal.WaitAsync(stoppingToken);
             Task? autoWaitTask = null;
+
+            _signal.Release();
 
             while (!stoppingToken.IsCancellationRequested)
             {
@@ -83,9 +85,7 @@ namespace ImageDealer.Services
                     var nextBatch = _fileProcessor.GetNextBatch(_options.BatchSize);
                     while (nextBatch.Any())
                     {
-                        // Use production or test processing method
                         await _fileProcessor.ProcessBatchAsync(nextBatch, stoppingToken);
-                        //await _fileProcessor.ProcessBatchWithAllFormatsTestAsync(batch, stoppingToken);
 
                         _statusNotifier.RequestStatusUpdate();
 

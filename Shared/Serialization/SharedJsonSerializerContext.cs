@@ -1,4 +1,5 @@
-﻿using Shared.Contracts.Requests;
+﻿using Shared.Contracts.NamedPipe;
+using Shared.Contracts.Requests;
 using Shared.Contracts.Responses;
 using System;
 using System.Collections.Generic;
@@ -7,6 +8,7 @@ using System.Text.Json.Serialization;
 
 namespace Shared.Serialization
 {
+    [JsonSerializable(typeof(PipeMessage))]
     [JsonSerializable(typeof(UpdateProductImagesRequest))]
     [JsonSerializable(typeof(UpdateProductImagesResponse))]
     [JsonSerializable(typeof(StatusResponse))]

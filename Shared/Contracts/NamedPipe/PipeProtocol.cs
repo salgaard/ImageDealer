@@ -1,16 +1,27 @@
-﻿using System;
+﻿using Shared.Serialization;
+using System.Text.Json;
 
-namespace Shared.Contracts.NamedPipe
+namespace Shared.Contracts.NamedPipe;
+
+public static class PipeProtocol
 {
-    public static class PipeProtocol
+    public static PipeMessage Request(string command) => new()
     {
-        private const string PushPrefix = "PUSH:";
+        Id = Guid.NewGuid().ToString("N"),
+        Type = PipeMessageType.Request,
+        Payload = command,
+    };
 
-        public static string Push(string payload) => PushPrefix + payload;
+    public static PipeMessage Response(string requestId, string jsonPayload) => new()
+    {
+        Id = requestId,
+        Type = PipeMessageType.Response,
+        Payload = jsonPayload,
+    };
 
-        public static (string Payload, bool IsPush) Parse(string raw) =>
-            raw.StartsWith(PushPrefix, StringComparison.Ordinal)
-                ? (raw[PushPrefix.Length..], true)
-                : (raw, false);
-    }
+    public static PipeMessage Push(string jsonPayload) => new()
+    {
+        Type = PipeMessageType.Push,
+        Payload = jsonPayload,
+    };
 }

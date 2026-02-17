@@ -1,4 +1,5 @@
-﻿using System;
+﻿using Shared.Contracts.NamedPipe;
+using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Text.Json;
