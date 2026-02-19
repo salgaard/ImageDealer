@@ -50,8 +50,8 @@
             </GroupBox>
 
             <!-- Compressed -->
-            <GroupBox Header="Compressed" Grid.Row="1" Grid.Column="0" Margin="6">
-                <ListBox x:Name="CompressedList">
+            <GroupBox Header="Uploadable" Grid.Row="1" Grid.Column="0" Margin="6">
+                <ListBox x:Name="UploadableList">
                     <ListBox.ItemsPanel>
                         <ItemsPanelTemplate>
                             <VirtualizingStackPanel VirtualizationMode="Recycling"/>

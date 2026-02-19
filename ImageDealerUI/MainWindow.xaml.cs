@@ -19,7 +19,7 @@ public partial class MainWindow : Window
 
     private readonly ObservableCollection<string> _incomingFiles = new();
     private readonly ObservableCollection<string> _processingFiles = new();
-    private readonly ObservableCollection<string> _compressedFiles = new();
+    private readonly ObservableCollection<string> _uploadableList = new();
     private readonly ObservableCollection<string> _failedFiles = new();
 
     public MainWindow(ILogger<MainWindow> logger, NamedPipeClient pipeClient)
@@ -31,7 +31,7 @@ public partial class MainWindow : Window
 
         IncomingList.ItemsSource = _incomingFiles;
         ProcessingList.ItemsSource = _processingFiles;
-        CompressedList.ItemsSource = _compressedFiles;
+        UploadableList.ItemsSource = _uploadableList;
         FailedList.ItemsSource = _failedFiles;
 
         _pipeClient.PushReceived += OnPushReceived;
@@ -132,7 +132,7 @@ public partial class MainWindow : Window
 
         UpdateCollection(_incomingFiles, status.Folders.Incoming.Files);
         UpdateCollection(_processingFiles, status.Folders.Processing.Files);
-        UpdateCollection(_compressedFiles, status.Folders.Compressed.Files);
+        UpdateCollection(_uploadableList, status.Folders.Uploadable.Files);
         UpdateCollection(_failedFiles, status.Folders.Failed.Files);
     }
 
@@ -148,7 +148,7 @@ public partial class MainWindow : Window
     {
         _incomingFiles.Clear();
         _processingFiles.Clear();
-        _compressedFiles.Clear();
+        _uploadableList.Clear();
         _failedFiles.Clear();
     }
 

@@ -50,7 +50,13 @@ builder.Services.AddSingleton(sp =>
 // Services and Handlers
 builder.Services.AddSingleton<IKeycloakService, KeycloakService>();
 builder.Services.AddSingleton<IKeycloakTokenCache, KeycloakTokenCache>();
-builder.Services.AddHostedService<KeycloakTokenRefreshService>();
+
+bool isTestingImageDealerOnly = builder.Configuration.GetValue<bool>("Testing:Enabled") &&
+                                builder.Configuration.GetValue<bool>("Testing:OnlyImageDealer");
+if (!isTestingImageDealerOnly)
+{
+    builder.Services.AddHostedService<KeycloakTokenRefreshService>();
+}
 
 builder.Services.AddTransient<KeycloakTokenHandler>();
 builder.Services.AddHttpClient<IS3UrlService, S3UrlService>()
@@ -82,10 +88,10 @@ builder.Services.AddSingleton<StatusUpdateNotifier>();
 builder.Services.AddSingleton<NamedPipeServer>();
 builder.Services.AddHostedService<NamedPipeServer>(sp => sp.GetRequiredService<NamedPipeServer>());
 builder.Services.AddHostedService<ImageDealerBackgroundService>();
+builder.Services.AddHostedService<ImageUploadBackgroundService>();
 
 // Conditional registration of the test images background service
-bool imageTestingEnabled = builder.Configuration.GetValue<bool>("Testing:Enabled");
-if (imageTestingEnabled)
+if (builder.Configuration.GetValue<bool>("Testing:Enabled"))
 {
     builder.Services.AddHostedService<TestImagesBackgroundService>();
 }

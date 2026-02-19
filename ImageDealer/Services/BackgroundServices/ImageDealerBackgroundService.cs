@@ -82,16 +82,16 @@ namespace ImageDealer.Services
                     if (!_processingController.IsAutoEnabled)
                         continue;
 
-                    var nextBatch = _fileProcessor.GetNextBatch(_options.BatchSize);
+                    var nextBatch = _fileProcessor.GetNextBatch(_options.BatchSize, _options.IncomingFolder);
                     while (nextBatch.Any())
                     {
-                        await _fileProcessor.ProcessBatchAsync(nextBatch, stoppingToken);
+                        await _fileProcessor.ProcessBatchForTestingWithoutUploadAsync(nextBatch, stoppingToken);
 
                         _statusNotifier.RequestStatusUpdate();
 
                         await Task.Delay(500, stoppingToken);
 
-                        nextBatch = _fileProcessor.GetNextBatch(_options.BatchSize);
+                        nextBatch = _fileProcessor.GetNextBatch(_options.BatchSize, _options.IncomingFolder);
                     }
                 }
                 catch (OperationCanceledException)

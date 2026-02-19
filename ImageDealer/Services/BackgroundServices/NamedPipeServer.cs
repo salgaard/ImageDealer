@@ -236,7 +236,7 @@ public sealed class NamedPipeServer : BackgroundService
             {
                 Incoming = new FolderFiles { Files = GetFiles(_options.IncomingFolder) },
                 Processing = new FolderFiles { Files = GetFiles(_options.ProcessingFolder) },
-                Compressed = new FolderFiles { Files = GetFiles(_options.CompressedFolder) },
+                Uploadable = new FolderFiles { Files = GetFiles(_options.UploadableFolder) },
                 Failed = new FolderFiles { Files = GetFiles(_options.FailedFolder) }
             }
         };

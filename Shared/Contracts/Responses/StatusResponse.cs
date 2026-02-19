@@ -16,7 +16,7 @@ namespace Shared.Contracts.Responses
     {
         public FolderFiles Incoming { get; set; } = new();
         public FolderFiles Processing { get; set; } = new();
-        public FolderFiles Compressed { get; set; } = new();
+        public FolderFiles Uploadable { get; set; } = new();
         public FolderFiles Failed { get; set; } = new();
     }
 

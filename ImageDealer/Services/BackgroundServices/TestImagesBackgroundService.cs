@@ -1,10 +1,4 @@
 ﻿using ImageDealer.Models;
-using Microsoft.Extensions.FileSystemGlobbing;
-using System;
-using System.Collections.Generic;
-using System.Runtime.CompilerServices;
-using System.Text;
-using static NetVips.Enums;
 
 namespace ImageDealer.Services.BackgroundServices
 {
@@ -13,7 +7,8 @@ namespace ImageDealer.Services.BackgroundServices
         private readonly ILogger<TestImagesBackgroundService> _logger;
         private readonly IConfiguration _configuration;
         private readonly ImageDealerConfiguration _options;
-        private readonly int testIntervalSeconds = 2;
+        private readonly int _testIntervalSeconds;
+        private const int BatchSize = 3;
 
         public TestImagesBackgroundService(
             ILogger<TestImagesBackgroundService> logger,
@@ -23,19 +18,30 @@ namespace ImageDealer.Services.BackgroundServices
             _logger = logger;
             _configuration = configuration;
             _options = options;
-            testIntervalSeconds = _configuration.GetValue<int>("Testing:TestIntervalSeconds", 2);
+            _testIntervalSeconds = _configuration.GetValue<int>("Testing:TestIntervalSeconds", 2);
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
+            int index = 0;
+
             while (!stoppingToken.IsCancellationRequested)
             {
                 try
                 {
                     var images = GetTestImages();
-                    CopyToIncoming(images);
 
-                    await Task.Delay(TimeSpan.FromSeconds(testIntervalSeconds), stoppingToken);
+                    if (images.Count > 0)
+                    {
+                        if (index >= images.Count)
+                            index = 0;
+
+                        var batch = images.Skip(index).Take(BatchSize).ToList();
+                        CopyToIncoming(batch);
+                        index = (index + BatchSize) % images.Count;
+                    }
+
+                    await Task.Delay(TimeSpan.FromSeconds(_testIntervalSeconds), stoppingToken);
                 }
                 catch (OperationCanceledException)
                 {
@@ -50,18 +56,15 @@ namespace ImageDealer.Services.BackgroundServices
 
         private IReadOnlyList<FileInfo> GetTestImages()
         {
-            var basePath = Directory.GetCurrentDirectory();
             var testImagesPath = _configuration.GetValue<string>("Testing:TestImagesPath");
-            var combined = Path.Combine(basePath, testImagesPath!);
-            if (!Directory.Exists(combined))
+
+            if (!Directory.Exists(testImagesPath))
                 return Array.Empty<FileInfo>();
 
-            var files = new DirectoryInfo(combined)
+            return new DirectoryInfo(testImagesPath)
                 .GetFiles()
                 .OrderBy(f => f.CreationTimeUtc)
                 .ToList();
-
-            return files;
         }
 
         private void CopyToIncoming(IReadOnlyList<FileInfo> fileInfos)
@@ -71,13 +74,13 @@ namespace ImageDealer.Services.BackgroundServices
                 var incomingPath = Path.Combine(_options.BasePath, _options.IncomingFolder);
                 Directory.CreateDirectory(incomingPath);
 
-                if (!Directory.GetFiles(incomingPath).Any())
+                if (Directory.GetFiles(incomingPath).Length != 0)
+                    return;
+
+                foreach (var fileInfo in fileInfos)
                 {
-                    foreach (var fileInfo in fileInfos)
-                    {
-                        var destFilePath = Path.Combine(incomingPath, fileInfo.Name);
-                        fileInfo.CopyTo(destFilePath);
-                    }
+                    var destFilePath = Path.Combine(incomingPath, fileInfo.Name);
+                    fileInfo.CopyTo(destFilePath);
                 }
             }
             catch (Exception ex)

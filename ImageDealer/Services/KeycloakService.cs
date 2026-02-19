@@ -37,12 +37,12 @@ namespace ImageDealer.Services
                 var client = _httpClientFactory.CreateClient();
 
                 var formData = new Dictionary<string, string>
-            {
-                { "grant_type", "password" },
-                { "client_id", _options.ClientId },
-                { "username", username },
-                { "password", password }
-            };
+                {
+                    { "grant_type", "password" },
+                    { "client_id", _options.ClientId },
+                    { "username", username },
+                    { "password", password }
+                };
 
                 var response = await client.PostAsync(
                     _options.AuthEndpoint,

@@ -8,6 +8,8 @@ namespace ImageDealer.Helpers
     {
         public static (string Username, string Password) Load(string filePath)
         {
+            if (!File.Exists(filePath)) return (string.Empty, string.Empty);
+
             var lines = File.ReadAllLines(filePath);
             string username = string.Empty;
             string password = string.Empty;

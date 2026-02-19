@@ -1,43 +1,66 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.IO;
+using System.Threading.Tasks;
 
 namespace ImageDealer.Logging
 {
-    public sealed class FileLogger
+    public sealed class FileLogger : IDisposable
     {
         private readonly string _path;
-        private readonly object _lock = new();
+        private readonly BlockingCollection<string> _logQueue = new(new ConcurrentQueue<string>());
+        private readonly Task _writeTask;
+        private bool _disposed;
 
         public FileLogger(string path)
         {
             _path = path ?? throw new ArgumentNullException(nameof(path));
+
             var dir = Path.GetDirectoryName(_path);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-                Directory.CreateDirectory(dir);
-        }
-
-        public void Log(string message)
-        {
-            var line = $"{DateTime.UtcNow:O} {message}";
-            lock (_lock)
             {
-                File.AppendAllText(_path, line + Environment.NewLine);
+                Directory.CreateDirectory(dir);
             }
+
+            _writeTask = Task.Run(ProcessQueue);
         }
 
-        public void LogError(string message, Exception ex)
+        public void Log(string message, string tag = "PERF")
         {
-            Log($"{message} | ERROR: {ex}");
+            if (_disposed) return;
+
+            try
+            {
+                var line = $"{DateTime.UtcNow:O} [{tag}] {message}";
+                _logQueue.Add(line);
+            }
+            catch (InvalidOperationException) { }
+        }
+
+        private void ProcessQueue()
+        {
+            try
+            {
+                using var writer = new StreamWriter(_path, append: true) { AutoFlush = true };
+                foreach (var line in _logQueue.GetConsumingEnumerable())
+                {
+                    writer.WriteLine(line);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Critical Logger Error: {ex}");
+            }
         }
 
         public void LogSectionStart(string sectionName)
         {
-            Log($"----- START {sectionName} at {DateTime.UtcNow:O} -----");
+            Log($"----- START {sectionName} -----", "SECTION");
         }
 
         public void LogSectionEnd(string sectionName)
         {
-            Log($"----- END {sectionName} at {DateTime.UtcNow:O} -----");
+            Log($"----- END {sectionName} -----", "SECTION");
         }
 
         public void LogCompressionResult(
@@ -61,7 +84,7 @@ namespace ImageDealer.Logging
                 compressedSize / 1024.0,
                 compressionTimeMs);
 
-            Log(line);
+            Log(line, "COMPRESS");
         }
 
         public void LogCompressionSummary(
@@ -79,7 +102,47 @@ namespace ImageDealer.Logging
                 avgTimeMs,
                 totalSavedMB);
 
-            Log(line);
+            Log(line, "C-SUMMARY");
+        }
+
+        public void LogUploadResult(string fileName, long size, long timeMs, int retries)
+        {
+            var line = string.Format(
+                "{0,-20} | UPLOAD             | Size: {1,8:F1} KB | Time: {2,6} ms | Retries: {3,1}",
+                fileName,
+                size / 1024.0,
+                timeMs,
+                retries);
+
+            Log(line, "UPLOAD");
+        }
+
+        public void LogUploadSummary(int fileCount, double totalMB, double avgTimeMs, int totalRetries)
+        {
+            var line = string.Format(
+                "UPLOAD SUMMARY            | Files: {0,3} | Total: {1,8:F2} MB | Avg Time: {2,6:F0} ms | Total Retries: {3,2}",
+                fileCount,
+                totalMB,
+                avgTimeMs,
+                totalRetries);
+
+            Log(line, "U-SUMMARY");
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _logQueue.CompleteAdding();
+            try
+            {
+                _writeTask.Wait(TimeSpan.FromSeconds(5));
+            }
+            catch { }
+            finally
+            {
+                _logQueue.Dispose();
+            }
         }
     }
 }

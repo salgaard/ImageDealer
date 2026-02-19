@@ -9,6 +9,7 @@ namespace ImageDealer.Models
         public string IncomingFolder { get; set; } = string.Empty;
         public string ProcessingFolder { get; set; } = string.Empty;
         public string CompressedFolder { get; set; } = string.Empty;
+        public string UploadableFolder { get; set; } = string.Empty;
         public string FailedFolder { get; set; } = string.Empty;
         public int CompressionQuality { get; set; }
         public double[]? TransparencyBackground { get; set; }
