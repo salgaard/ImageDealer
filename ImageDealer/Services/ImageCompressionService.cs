@@ -1,6 +1,11 @@
 ﻿using ImageDealer.Logging;
 using NetVips;
 using System.Diagnostics;
+using System.Drawing;
+using ImageMagick;
+using SkiaSharp;
+
+#pragma warning disable CA1416
 
 namespace ImageDealer.Services
 {
@@ -74,11 +79,11 @@ namespace ImageDealer.Services
 
                     var clampedQuality = Math.Clamp(quality, 1, 100);
 
-                    using var image = Image.NewFromFile(sourcePath, access: Enums.Access.Sequential);
+                    using var image = LoadImage(sourcePath);
 
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    Image processedImage = image;
+                    NetVips.Image processedImage = image;
                     bool needsDisposal = false;
 
                     try
@@ -143,6 +148,77 @@ namespace ImageDealer.Services
                     return false;
                 }
             }, cancellationToken);
+        }
+
+        private static NetVips.Image LoadImage(string sourcePath)
+        {
+            var loader = NetVips.Image.FindLoad(sourcePath);
+            if (loader != null)
+            {
+                return NetVips.Image.NewFromFile(sourcePath, access: Enums.Access.Sequential);
+            }
+
+            // Fallback 1: SkiaSharp
+            using var skBitmap = SKBitmap.Decode(sourcePath);
+            if (skBitmap != null)
+            {
+                using var rgb = skBitmap.Copy(SKColorType.Rgb888x);
+                return NetVips.Image.NewFromMemory(
+                    rgb.Bytes,
+                    rgb.Width,
+                    rgb.Height,
+                    bands: 3,
+                    format: Enums.BandFormat.Uchar);
+            }
+
+            // Fallback 2: System.Drawing
+            try
+            {
+                using var bitmap = new System.Drawing.Bitmap(sourcePath);
+                using var converted = new System.Drawing.Bitmap(
+                    bitmap.Width, bitmap.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                using (var g = System.Drawing.Graphics.FromImage(converted))
+                    g.DrawImage(bitmap, 0, 0);
+
+                var rect = new System.Drawing.Rectangle(0, 0, converted.Width, converted.Height);
+                var bmpData = converted.LockBits(rect,
+                    System.Drawing.Imaging.ImageLockMode.ReadOnly,
+                    System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                try
+                {
+                    int stride = Math.Abs(bmpData.Stride);
+                    byte[] pixels = new byte[stride * converted.Height];
+                    System.Runtime.InteropServices.Marshal.Copy(bmpData.Scan0, pixels, 0, pixels.Length);
+                    return NetVips.Image.NewFromMemory(
+                        pixels,
+                        converted.Width,
+                        converted.Height,
+                        bands: 3,
+                        format: Enums.BandFormat.Uchar);
+                }
+                finally
+                {
+                    converted.UnlockBits(bmpData);
+                }
+            }
+            catch (Exception)
+            {
+                // System.Drawing couldn't handle it, fall through to Magick.NET
+            }
+
+            // Fallback 3: Magick.NET (last resort)
+            using var magickImage = new MagickImage(sourcePath);
+            magickImage.ColorSpace = ColorSpace.sRGB;
+            var pixelCollection = magickImage.GetPixels();
+            var pixels2 = pixelCollection.ToByteArray(PixelMapping.RGB)
+                ?? throw new InvalidOperationException($"Unable to load image from: {sourcePath}");
+
+            return NetVips.Image.NewFromMemory(
+                pixels2,
+                (int)magickImage.Width,
+                (int)magickImage.Height,
+                bands: 3,
+                format: Enums.BandFormat.Uchar);
         }
 
         public async Task<bool> CompressToJpegXLLossyAsync(

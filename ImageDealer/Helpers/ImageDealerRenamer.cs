@@ -29,7 +29,7 @@ namespace ImageDealer.Helpers
             // IMPORTANT: We order them by CreationTime to match the sequence of the data.
             // If your files are named 1.png, 2.png, you might prefer .OrderBy(f => f.Name)
             var files = new DirectoryInfo(targetDirectory)
-                .GetFiles("*.png")
+                .GetFiles()
                 .OrderBy(f => f.CreationTime)
                 .ToList();
 

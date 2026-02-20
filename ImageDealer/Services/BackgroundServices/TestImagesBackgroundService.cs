@@ -7,18 +7,22 @@ namespace ImageDealer.Services.BackgroundServices
         private readonly ILogger<TestImagesBackgroundService> _logger;
         private readonly IConfiguration _configuration;
         private readonly ImageDealerConfiguration _options;
-        private readonly int _testIntervalSeconds;
+        private readonly TestingConfiguration _testingConfiguration;
+        private readonly ProcessingControllerService _processingController;
         private const int BatchSize = 3;
 
         public TestImagesBackgroundService(
             ILogger<TestImagesBackgroundService> logger,
             IConfiguration configuration,
-            ImageDealerConfiguration options)
+            ImageDealerConfiguration options,
+            TestingConfiguration testingConfiguration,
+            ProcessingControllerService processingController)
         {
             _logger = logger;
             _configuration = configuration;
             _options = options;
-            _testIntervalSeconds = _configuration.GetValue<int>("Testing:TestIntervalSeconds", 2);
+            _testingConfiguration = testingConfiguration;
+            _processingController = processingController;
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -29,19 +33,18 @@ namespace ImageDealer.Services.BackgroundServices
             {
                 try
                 {
-                    var images = GetTestImages();
+                    await _processingController.WaitForAutoEnabledAsync(stoppingToken);
 
+                    var images = GetTestImages();
                     if (images.Count > 0)
                     {
-                        if (index >= images.Count)
-                            index = 0;
-
+                        if (index >= images.Count) index = 0;
                         var batch = images.Skip(index).Take(BatchSize).ToList();
                         CopyToIncoming(batch);
                         index = (index + BatchSize) % images.Count;
                     }
 
-                    await Task.Delay(TimeSpan.FromSeconds(_testIntervalSeconds), stoppingToken);
+                    await Task.Delay(TimeSpan.FromSeconds(_testingConfiguration.TestIntervalSeconds), stoppingToken);
                 }
                 catch (OperationCanceledException)
                 {

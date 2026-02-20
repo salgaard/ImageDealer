@@ -1,10 +1,13 @@
 using ImageDealer.Logging;
 using ImageDealer.Models;
+using ImageDealer.Monitoring;
 using ImageDealer.Services.BackgroundServices;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
+
+#pragma warning disable CA1416
 
 namespace ImageDealer.Services;
 
@@ -26,18 +29,24 @@ public sealed class FileProcessorService : IFileProcessorService
     private readonly ILogger<FileProcessorService> _logger;
     private readonly SemaphoreSlim _compressionSemaphore;
     private readonly SemaphoreSlim _uploadSemaphore;
-    private readonly FileLogger _performanceLogger;
+    private readonly FileLogger _compressionLogger;
+    private readonly FileLogger _uploadLogger;
+    private readonly FileLogger _metricsLogger;
     private readonly StatusUpdateNotifier _statusNotifier;
     private readonly IProductImageUpdateService _updateHasuraService;
+    private readonly SystemMetricsCollector _metricsCollector;
 
     public FileProcessorService(
         ImageDealerConfiguration options,
         IImageCompressionService compressionService,
         IS3UploadService uploadService,
         ILogger<FileProcessorService> logger,
-        FileLogger performanceLogger,
+        [FromKeyedServices("metrics")] FileLogger metricsLogger,
+        [FromKeyedServices("compression")] FileLogger compressionLogger,
+        [FromKeyedServices("upload")] FileLogger uploadLogger,
         StatusUpdateNotifier statusUpdateNotifier,
-        IProductImageUpdateService updateHasuraService)
+        IProductImageUpdateService updateHasuraService,
+        SystemMetricsCollector metricsCollector)
     {
         _options = options;
         _compressionService = compressionService;
@@ -46,9 +55,12 @@ public sealed class FileProcessorService : IFileProcessorService
 
         _compressionSemaphore = new SemaphoreSlim(options.MaxConcurrentCompressions, options.MaxConcurrentCompressions);
         _uploadSemaphore = new SemaphoreSlim(options.MaxConcurrentUploads, options.MaxConcurrentUploads);
-        _performanceLogger = performanceLogger;
+        _compressionLogger = compressionLogger;
+        _uploadLogger = uploadLogger;
+        _metricsLogger = metricsLogger;
         _statusNotifier = statusUpdateNotifier;
         _updateHasuraService = updateHasuraService;
+        _metricsCollector = metricsCollector;
     }
 
     public void InitializeFolders()
@@ -191,7 +203,7 @@ public sealed class FileProcessorService : IFileProcessorService
             });
 
         sw.Stop();
-        _performanceLogger.Log($"Compressed batch of {batch.Count} files to {compressedExtension} in {sw.ElapsedMilliseconds} ms");
+        _compressionLogger.Log($"Compressed batch of {batch.Count} files to {compressedExtension} in {sw.ElapsedMilliseconds} ms");
 
         var uploadParallelism = Math.Min(compressedFiles.Count, _options.MaxConcurrentUploads);
 
@@ -260,7 +272,7 @@ public sealed class FileProcessorService : IFileProcessorService
         var uploadParallelism = Math.Min(batch.Count, _options.MaxConcurrentUploads);
 
         _logger.LogInformation("[Upload] Starting batch upload of {Count} files with parallelism {Parallelism}", batch.Count, uploadParallelism);
-        _performanceLogger.LogSectionStart($"Batch Upload ({batch.Count} files)");
+        _uploadLogger.LogSectionStart($"Batch Upload ({batch.Count} files)");
 
         await Parallel.ForEachAsync(
             batch,
@@ -299,7 +311,7 @@ public sealed class FileProcessorService : IFileProcessorService
                     if (uploadResult.Success)
                     {
                         await _updateHasuraService.UpdateProductImagesAsync(uploadResult.S3Key!, ct);
-                        _performanceLogger.LogUploadResult(fileName, fileSize, itemSw.ElapsedMilliseconds, retryCount);
+                        _uploadLogger.LogUploadResult(fileName, fileSize, itemSw.ElapsedMilliseconds, retryCount);
                         uploadResults.Add((fileSize, itemSw.ElapsedMilliseconds, retryCount));
                         File.Delete(uploadableFilePath);
                     }
@@ -328,22 +340,25 @@ public sealed class FileProcessorService : IFileProcessorService
             var totalMB = uploadResults.Sum(r => r.Size) / 1024.0 / 1024.0;
             var avgTime = uploadResults.Average(r => r.Time);
             var totalRetries = uploadResults.Sum(r => r.Retries);
-            _performanceLogger.LogUploadSummary(uploadResults.Count, totalMB, avgTime, totalRetries);
+            _uploadLogger.LogUploadSummary(uploadResults.Count, totalMB, avgTime, totalRetries);
         }
 
         _logger.LogInformation("[Upload] Completed batch upload of {Count} files in {Time} ms", batch.Count, sw.ElapsedMilliseconds);
-        _performanceLogger.Log($"Total Batch Upload time: {sw.ElapsedMilliseconds} ms", "TIMER");
-        _performanceLogger.LogSectionEnd($"Batch Upload ({batch.Count} files)");
+        _uploadLogger.Log($"Total Batch Upload time: {sw.ElapsedMilliseconds} ms", "TIMER");
+        _uploadLogger.LogSectionEnd($"Batch Upload ({batch.Count} files)");
     }
 
     public async Task ProcessBatchForTestingWithoutUploadAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken)
     {
+        _metricsLogger.LogSystemMetricsBanner($"Before batch ({batch.Count} files)");
+        _metricsLogger.LogSystemMetrics(_metricsCollector.Collect());
+
         var sw = Stopwatch.StartNew();
         var results = new ConcurrentBag<CompressionResult>();
         var compressedExtension = ".jpg";
 
         _logger.LogInformation("[Processing] Starting batch compression test for {Count} files to {Extension}", batch.Count, compressedExtension);
-        _performanceLogger.LogSectionStart($"Batch Processing Test: {compressedExtension} ({batch.Count} files)");
+        _compressionLogger.LogSectionStart($"Batch Processing Test: {compressedExtension} ({batch.Count} files)");
 
         var maxParallelism = Math.Min(batch.Count, _options.MaxConcurrentCompressions);
 
@@ -406,7 +421,7 @@ public sealed class FileProcessorService : IFileProcessorService
 
                         results.Add(result);
 
-                        _performanceLogger.LogCompressionResult(
+                        _compressionLogger.LogCompressionResult(
                             result.OriginalFileName,
                             result.Format,
                             result.Distance,
@@ -444,6 +459,9 @@ public sealed class FileProcessorService : IFileProcessorService
 
         sw.Stop();
 
+        _metricsLogger.LogSystemMetricsBanner($"After batch ({batch.Count} files)");
+        _metricsLogger.LogSystemMetrics(_metricsCollector.Collect());
+
         if (results.Any())
         {
             var count = results.Count;
@@ -451,12 +469,12 @@ public sealed class FileProcessorService : IFileProcessorService
             var avgTime = results.Average(r => r.CompressionTimeMs);
             var savedMB = results.Sum(r => r.OriginalSize - r.CompressedSize) / 1024.0 / 1024.0;
 
-            _performanceLogger.LogCompressionSummary("JPEG-Test-Batch", count, avgRatio, avgTime, savedMB);
+            _compressionLogger.LogCompressionSummary("JPEG-Test-Batch", count, avgRatio, avgTime, savedMB);
         }
 
         _logger.LogInformation("[Processing] Completed batch compression test for {Count} files to {Extension} in {Time} ms", batch.Count, compressedExtension, sw.ElapsedMilliseconds);
-        _performanceLogger.Log($"Total Batch Test time: {sw.ElapsedMilliseconds} ms", "TIMER");
-        _performanceLogger.LogSectionEnd($"Batch Processing Test: {compressedExtension} ({batch.Count} files)");
+        _compressionLogger.Log($"Total Batch Test time: {sw.ElapsedMilliseconds} ms", "TIMER");
+        _compressionLogger.LogSectionEnd($"Batch Processing Test: {compressedExtension} ({batch.Count} files)");
     }
 
 
@@ -488,7 +506,7 @@ public sealed class FileProcessorService : IFileProcessorService
         var sw = Stopwatch.StartNew();
         var results = new ConcurrentBag<CompressionResult>();
 
-        _performanceLogger.LogSectionStart($"Compression Comparison ({batch.Count} files)");
+        _compressionLogger.LogSectionStart($"Compression Comparison ({batch.Count} files)");
 
         await Parallel.ForEachAsync(
             batch,
@@ -592,7 +610,7 @@ public sealed class FileProcessorService : IFileProcessorService
                         formatResults.Add(result!);
                         results.Add(result!);
 
-                        _performanceLogger.LogCompressionResult(
+                        _compressionLogger.LogCompressionResult(
                             result!.OriginalFileName,
                             result.Format,
                             result.Distance,
@@ -643,7 +661,7 @@ public sealed class FileProcessorService : IFileProcessorService
 
         if (!results.Any())
         {
-            _performanceLogger.LogSectionEnd($"Compression Comparison ({batch.Count} files)");
+            _compressionLogger.LogSectionEnd($"Compression Comparison ({batch.Count} files)");
             return;
         }
 
@@ -655,7 +673,7 @@ public sealed class FileProcessorService : IFileProcessorService
             var avgTime = group.Average(r => r.CompressionTimeMs);
             var savedMB = group.Sum(r => r.OriginalSize - r.CompressedSize) / 1024.0 / 1024.0;
 
-            _performanceLogger.LogCompressionSummary(
+            _compressionLogger.LogCompressionSummary(
                 group.Key,
                 count,
                 avgRatio,
@@ -664,8 +682,8 @@ public sealed class FileProcessorService : IFileProcessorService
             );
         }
 
-        _performanceLogger.Log($"Total test time: {sw.ElapsedMilliseconds} ms");
-        _performanceLogger.LogSectionEnd($"Compression Comparison ({batch.Count} files)");
+        _compressionLogger.Log($"Total test time: {sw.ElapsedMilliseconds} ms");
+        _compressionLogger.LogSectionEnd($"Compression Comparison ({batch.Count} files)");
     }
 
 

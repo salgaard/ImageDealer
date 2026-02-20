@@ -4,28 +4,51 @@ namespace ImageDealer.Services
 {
     public sealed class ProcessingControllerService
     {
-        private volatile int _autoEnabled = 1;
-        private readonly SemaphoreSlim _autoEnabledSignal = new(0, 1);
+        private readonly object _lock = new();
+        private volatile bool _autoEnabled = true;
 
-        public bool IsAutoEnabled => _autoEnabled != 0;
+        // Both TCS complete for ALL waiters simultaneously (broadcast)
+        private TaskCompletionSource _enabledTcs;
+        private TaskCompletionSource _disabledTcs;
+
+        public ProcessingControllerService()
+        {
+            // Auto starts enabled, so _enabledTcs is pre-completed
+            _enabledTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _enabledTcs.SetResult();
+            _disabledTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        public bool IsAutoEnabled => _autoEnabled;
 
         public void StartAuto()
         {
-            if (Interlocked.Exchange(ref _autoEnabled, 1) == 0)
+            lock (_lock)
             {
-                try
-                {
-                    _autoEnabledSignal.Release();
-                }
-                catch (SemaphoreFullException)
-                {
-                    // Already signaled, ignore
-                }
+                if (_autoEnabled) return;
+                _autoEnabled = true;
+                _disabledTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _enabledTcs.TrySetResult();
             }
         }
 
-        public void StopAuto() => Interlocked.Exchange(ref _autoEnabled, 0);
+        public void StopAuto()
+        {
+            lock (_lock)
+            {
+                if (!_autoEnabled) return;
+                _autoEnabled = false;
+                _enabledTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _disabledTcs.TrySetResult();
+            }
+        }
 
-        public Task WaitForAutoEnabledAsync(CancellationToken ct) => _autoEnabledSignal.WaitAsync(ct);
+        // Awaiting this returns immediately if already enabled
+        public Task WaitForAutoEnabledAsync(CancellationToken ct) =>
+            _enabledTcs.Task.WaitAsync(ct);
+
+        // Awaiting this returns immediately if already disabled
+        public Task WaitForAutoDisabledAsync(CancellationToken ct) =>
+            _disabledTcs.Task.WaitAsync(ct);
     }
 }

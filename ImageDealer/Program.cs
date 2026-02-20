@@ -3,9 +3,16 @@ using ImageDealer.Helpers;
 using ImageDealer.Logging;
 using ImageDealer.Models;
 using ImageDealer.Models.Keycloak;
+using ImageDealer.Monitoring;
 using ImageDealer.Services;
 using ImageDealer.Services.BackgroundServices;
 using System.Reflection;
+
+#pragma warning disable CA1416
+
+// for testing purposes only, to rename images in /incoming_saved folder to match the expected format for processing
+//ImageDealerRenamer.RenameImages();
+//return;
 
 var builder = Host.CreateApplicationBuilder(args);
 
@@ -19,11 +26,17 @@ builder.Services.Configure<HostOptions>(options =>
     options.ShutdownTimeout = TimeSpan.FromSeconds(30);
 });
 
-// Logging
-var logPath = Path.Combine(AppContext.BaseDirectory, "logs", "performance_test.log");
-builder.Services.AddSingleton(new FileLogger(logPath));
+// Persistent Performance Logging
+builder.Services.AddKeyedSingleton("compression", new FileLogger("logs/compression.log"));
+builder.Services.AddKeyedSingleton("upload", new FileLogger("logs/upload.log"));
+builder.Services.AddKeyedSingleton("metrics", new FileLogger("logs/system_metrics.log"));
 
-// Keycloak Configuration
+// Configurations
+builder.Services.Configure<TestingConfiguration>(
+    builder.Configuration.GetSection(TestingConfiguration.SectionName));
+builder.Services.AddSingleton(sp =>
+    sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<TestingConfiguration>>().Value);
+
 var secrets = KeycloakSecretsLoader.Load(builder.Configuration["KeycloakSecretsFilePath"]!);
 builder.Services.Configure<KeycloakConfiguration>(configuration =>
 {
@@ -35,25 +48,32 @@ builder.Services.Configure<KeycloakConfiguration>(configuration =>
 builder.Services.AddSingleton(sp =>
     sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<KeycloakConfiguration>>().Value);
 
-// Api Configuration
 builder.Services.Configure<ApiConfiguration>(
     builder.Configuration.GetSection(ApiConfiguration.SectionName));
 builder.Services.AddSingleton(sp =>
     sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ApiConfiguration>>().Value);
 
-// ImageDealer Configuration
 builder.Services.Configure<ImageDealerConfiguration>(
     builder.Configuration.GetSection(ImageDealerConfiguration.SectionName));
 builder.Services.AddSingleton(sp =>
     sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ImageDealerConfiguration>>().Value);
 
 // Services and Handlers
-builder.Services.AddSingleton<IKeycloakService, KeycloakService>();
+builder.Services.AddSingleton<SystemMetricsCollector>();
+builder.Services.AddHostedService<SystemMetricsBackgroundService>();
+
+builder.Services.AddHttpClient<IKeycloakService, KeycloakService>()
+    .ConfigureHttpClient(client =>
+    {
+        client.BaseAddress = builder.Configuration.GetValue<bool>("Testing:Enabled") && builder.Configuration.GetValue<bool>("Testing:TestPC:Enabled")
+        ? new Uri(builder.Configuration["Testing:TestPC:KeycloakBaseAddress"]!)
+        : new Uri(builder.Configuration["Keycloak:BaseAddress"]!);
+
+        client.Timeout = TimeSpan.FromSeconds(30);
+    });
 builder.Services.AddSingleton<IKeycloakTokenCache, KeycloakTokenCache>();
 
-bool isTestingImageDealerOnly = builder.Configuration.GetValue<bool>("Testing:Enabled") &&
-                                builder.Configuration.GetValue<bool>("Testing:OnlyImageDealer");
-if (!isTestingImageDealerOnly)
+if (!(builder.Configuration.GetValue<bool>("Testing:Enabled") && builder.Configuration.GetValue<bool>("Testing:OnlyImageDealer")))
 {
     builder.Services.AddHostedService<KeycloakTokenRefreshService>();
 }
@@ -63,7 +83,10 @@ builder.Services.AddHttpClient<IS3UrlService, S3UrlService>()
     .AddHttpMessageHandler<KeycloakTokenHandler>()
     .ConfigureHttpClient(client =>
     {
-        client.BaseAddress = new Uri(builder.Configuration["Api:BaseAddress"] + builder.Configuration["Api:S3UrlEndpoint"]);
+        client.BaseAddress = builder.Configuration.GetValue<bool>("Testing:Enabled") && builder.Configuration.GetValue<bool>("Testing:TestPC:Enabled")
+        ? new Uri(builder.Configuration["Testing:TestPC:ApiBaseAddress"] + builder.Configuration["Api:S3UrlEndpoint"])
+        : new Uri(builder.Configuration["Api:BaseAddress"] + builder.Configuration["Api:S3UrlEndpoint"]);
+
         client.Timeout = TimeSpan.FromSeconds(30);
     });
 
@@ -71,7 +94,10 @@ builder.Services.AddHttpClient<IProductImageUpdateService, ProductImageUpdateSer
     .AddHttpMessageHandler<KeycloakTokenHandler>()
     .ConfigureHttpClient(client =>
     {
-        client.BaseAddress = new Uri(builder.Configuration["Api:BaseAddress"] + builder.Configuration["Api:ProductsEndpoint"]);
+        client.BaseAddress = builder.Configuration.GetValue<bool>("Testing:Enabled") && builder.Configuration.GetValue<bool>("Testing:TestPC:Enabled")
+        ? new Uri(builder.Configuration["Testing:TestPC:ApiBaseAddress"] + builder.Configuration["Api:ProductsEndpoint"])
+        : new Uri(builder.Configuration["Api:BaseAddress"] + builder.Configuration["Api:ProductsEndpoint"]);
+
         client.Timeout = TimeSpan.FromSeconds(30);
     });
 
@@ -90,7 +116,6 @@ builder.Services.AddHostedService<NamedPipeServer>(sp => sp.GetRequiredService<N
 builder.Services.AddHostedService<ImageDealerBackgroundService>();
 builder.Services.AddHostedService<ImageUploadBackgroundService>();
 
-// Conditional registration of the test images background service
 if (builder.Configuration.GetValue<bool>("Testing:Enabled"))
 {
     builder.Services.AddHostedService<TestImagesBackgroundService>();

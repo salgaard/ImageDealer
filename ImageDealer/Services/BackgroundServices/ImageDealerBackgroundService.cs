@@ -41,58 +41,13 @@ namespace ImageDealer.Services
         {
             _logger.LogInformation("ImageDealer background service starting");
 
-            Task signalWaitTask = _signal.WaitAsync(stoppingToken);
-            Task? autoWaitTask = null;
-
-            _signal.Release();
-
             while (!stoppingToken.IsCancellationRequested)
             {
                 try
                 {
-                    if (signalWaitTask.IsCompleted)
-                    {
-                        signalWaitTask = _signal.WaitAsync(stoppingToken);
-                    }
+                    await _processingController.WaitForAutoEnabledAsync(stoppingToken);
 
-                    var waitTasks = new List<Task>
-                    {
-                        signalWaitTask,
-                        Task.Delay(TimeSpan.FromMinutes(5), stoppingToken)
-                    };
-
-                    if (!_processingController.IsAutoEnabled)
-                    {
-                        if (autoWaitTask == null || autoWaitTask.IsCompleted)
-                        {
-                            autoWaitTask = _processingController.WaitForAutoEnabledAsync(stoppingToken);
-                        }
-
-                        waitTasks.Add(autoWaitTask);
-                    }
-                    else
-                    {
-                        autoWaitTask = null;
-                    }
-
-                    await Task.WhenAny(waitTasks);
-
-                    _statusNotifier.RequestStatusUpdate();
-
-                    if (!_processingController.IsAutoEnabled)
-                        continue;
-
-                    var nextBatch = _fileProcessor.GetNextBatch(_options.BatchSize, _options.IncomingFolder);
-                    while (nextBatch.Any())
-                    {
-                        await _fileProcessor.ProcessBatchForTestingWithoutUploadAsync(nextBatch, stoppingToken);
-
-                        _statusNotifier.RequestStatusUpdate();
-
-                        await Task.Delay(500, stoppingToken);
-
-                        nextBatch = _fileProcessor.GetNextBatch(_options.BatchSize, _options.IncomingFolder);
-                    }
+                    await RunProcessingLoopAsync(stoppingToken);
                 }
                 catch (OperationCanceledException)
                 {
@@ -105,6 +60,40 @@ namespace ImageDealer.Services
             }
 
             _logger.LogInformation("ImageDealer background service stopping");
+        }
+
+        private async Task RunProcessingLoopAsync(CancellationToken stoppingToken)
+        {
+            var signalTask = _signal.WaitAsync(stoppingToken);
+
+            _signal.Release(); // Trigger an initial check immediately on start
+
+            while (!stoppingToken.IsCancellationRequested && _processingController.IsAutoEnabled)
+            {
+                await Task.WhenAny(
+                    signalTask,
+                    Task.Delay(TimeSpan.FromMinutes(5), stoppingToken),
+                    _processingController.WaitForAutoDisabledAsync(stoppingToken)
+                );
+
+                if (!_processingController.IsAutoEnabled) break;
+
+                if (signalTask.IsCompleted)
+                    signalTask = _signal.WaitAsync(stoppingToken);
+
+                _statusNotifier.RequestStatusUpdate();
+
+                var nextBatch = _fileProcessor.GetNextBatch(_options.BatchSize, _options.IncomingFolder);
+                while (nextBatch.Any() && _processingController.IsAutoEnabled && !stoppingToken.IsCancellationRequested)
+                {
+                    await _fileProcessor.ProcessBatchForTestingWithoutUploadAsync(nextBatch, stoppingToken);
+                    _statusNotifier.RequestStatusUpdate();
+                    await Task.Delay(500, stoppingToken);
+                    nextBatch = _fileProcessor.GetNextBatch(_options.BatchSize, _options.IncomingFolder);
+                }
+            }
+
+            _statusNotifier.RequestStatusUpdate();
         }
 
 

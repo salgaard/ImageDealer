@@ -13,16 +13,16 @@ namespace ImageDealer.Services
 
     public class KeycloakService : IKeycloakService
     {
-        private readonly IHttpClientFactory _httpClientFactory;
+        private readonly HttpClient _httpClient;
         private readonly KeycloakConfiguration _options;
         private readonly ILogger<KeycloakService> _logger;
 
         public KeycloakService(
-            IHttpClientFactory httpClientFactory,
+            HttpClient httpClient,
             KeycloakConfiguration options,
             ILogger<KeycloakService> logger)
         {
-            _httpClientFactory = httpClientFactory;
+            _httpClient = httpClient;
             _options = options;
             _logger = logger;
         }
@@ -34,8 +34,6 @@ namespace ImageDealer.Services
         {
             try
             {
-                var client = _httpClientFactory.CreateClient();
-
                 var formData = new Dictionary<string, string>
                 {
                     { "grant_type", "password" },
@@ -44,7 +42,7 @@ namespace ImageDealer.Services
                     { "password", password }
                 };
 
-                var response = await client.PostAsync(
+                var response = await _httpClient.PostAsync(
                     _options.AuthEndpoint,
                     new FormUrlEncodedContent(formData),
                     cancellationToken);
@@ -88,8 +86,6 @@ namespace ImageDealer.Services
                     throw new ArgumentException("Refresh token cannot be null or empty", nameof(refreshToken));
                 }
 
-                var client = _httpClientFactory.CreateClient();
-
                 var formData = new Dictionary<string, string>
                 {
                     { "grant_type", "refresh_token" },
@@ -97,7 +93,7 @@ namespace ImageDealer.Services
                     { "refresh_token", refreshToken }
                 };
 
-                var response = await client.PostAsync(
+                var response = await _httpClient.PostAsync(
                     _options.AuthEndpoint,
                     new FormUrlEncodedContent(formData),
                     cancellationToken);
