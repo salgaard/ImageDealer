@@ -45,9 +45,7 @@ namespace ImageDealer.Services
             {
                 try
                 {
-                    // Block here until auto is enabled (returns immediately if already enabled)
                     await _processingController.WaitForAutoEnabledAsync(stoppingToken);
-
                     await RunUploadLoopAsync(stoppingToken);
                 }
                 catch (OperationCanceledException)
@@ -66,37 +64,43 @@ namespace ImageDealer.Services
         private async Task RunUploadLoopAsync(CancellationToken stoppingToken)
         {
             var signalTask = _signal.WaitAsync(stoppingToken);
-
-            _signal.Release(); // Trigger an initial check immediately on start
+            _signal.Release();
 
             while (!stoppingToken.IsCancellationRequested && _processingController.IsAutoEnabled)
             {
-                await Task.WhenAny(
-                    signalTask,
-                    Task.Delay(TimeSpan.FromMinutes(5), stoppingToken),
-                    _processingController.WaitForAutoDisabledAsync(stoppingToken)
-                );
+                _statusNotifier.RequestStatusUpdateIfNeeded();
+
+                using var iterCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                try
+                {
+                    await Task.WhenAny(
+                        signalTask,
+                        Task.Delay(TimeSpan.FromMinutes(5), iterCts.Token),
+                        _processingController.WaitForAutoDisabledAsync(iterCts.Token)
+                    );
+                }
+                finally
+                {
+                    iterCts.Cancel();
+                }
 
                 if (!_processingController.IsAutoEnabled) break;
 
                 if (signalTask.IsCompleted)
                     signalTask = _signal.WaitAsync(stoppingToken);
 
-                _statusNotifier.RequestStatusUpdate();
-
-                var nextBatch = _fileProcessor.GetNextBatch(_options.BatchSize, _options.UploadableFolder);
+                var nextBatch = _fileProcessor.GetNextBatch(_options.UploadBatchSize, _options.UploadableFolder);
                 while (nextBatch.Any() && _processingController.IsAutoEnabled && !stoppingToken.IsCancellationRequested)
                 {
                     await _fileProcessor.UploadBatchForTestingAsync(nextBatch, stoppingToken);
-                    _statusNotifier.RequestStatusUpdate();
-                    await Task.Delay(500, stoppingToken);
-                    nextBatch = _fileProcessor.GetNextBatch(_options.BatchSize, _options.UploadableFolder);
+                    _statusNotifier.RequestStatusUpdateIfNeeded();
+
+                    nextBatch = _fileProcessor.GetNextBatch(_options.UploadBatchSize, _options.UploadableFolder);
                 }
             }
 
-            _statusNotifier.RequestStatusUpdate();
+            _statusNotifier.RequestStatusUpdateIfNeeded();
         }
-
 
         private void StartWatcher()
         {
@@ -105,24 +109,31 @@ namespace ImageDealer.Services
             {
                 EnableRaisingEvents = true,
                 IncludeSubdirectories = false,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite,
+                NotifyFilter = NotifyFilters.FileName,
                 InternalBufferSize = 64 * 1024
             };
 
             _watcher.Created += OnFileEvent;
-            _watcher.Changed += OnFileEvent;
 
             _watcher.Error += (_, e) =>
             {
-                _logger.LogError(e.GetException(), "FileSystemWatcher error");
+                _logger.LogError(e.GetException(), "FileSystemWatcher error — attempting restart");
+                try
+                {
+                    _watcher!.EnableRaisingEvents = false;
+                    _watcher!.EnableRaisingEvents = true;
+                    _logger.LogInformation("FileSystemWatcher restarted successfully");
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogCritical(ex, "FileSystemWatcher restart failed — falling back to 5-minute polling");
+                }
+
                 Signal();
             };
         }
 
-        private void OnFileEvent(object sender, FileSystemEventArgs e)
-        {
-            Signal();
-        }
+        private void OnFileEvent(object sender, FileSystemEventArgs e) => Signal();
 
         private void Signal()
         {
@@ -132,22 +143,21 @@ namespace ImageDealer.Services
             }
             catch (SemaphoreFullException)
             {
-                // Already signaled
+                // Already signaled — a pending check is queued, nothing to do
             }
         }
 
         public override Task StartAsync(CancellationToken cancellationToken)
         {
-            _logger.LogInformation("Service is starting");
+            _logger.LogInformation("ImageUploader service is starting");
 
             try
             {
-                _fileProcessor.InitializeFolders();
                 StartWatcher();
             }
             catch (Exception ex)
             {
-                _logger.LogCritical(ex, "Failed to initialize service");
+                _logger.LogCritical(ex, "Failed to initialize uploader service");
                 _lifetime.StopApplication();
                 throw;
             }
@@ -157,10 +167,15 @@ namespace ImageDealer.Services
 
         public override Task StopAsync(CancellationToken cancellationToken)
         {
+            _logger.LogInformation("ImageUploader service is stopping");
+            return base.StopAsync(cancellationToken);
+        }
+
+        public override void Dispose()
+        {
             _watcher?.Dispose();
             _signal.Dispose();
-            _logger.LogInformation("Service is stopping");
-            return base.StopAsync(cancellationToken);
+            base.Dispose();
         }
     }
 }

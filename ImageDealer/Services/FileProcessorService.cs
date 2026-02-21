@@ -75,9 +75,9 @@ public sealed class FileProcessorService : IFileProcessorService
         _logger.LogInformation("Initialized folders at {BasePath}", basePath);
     }
 
-    public IReadOnlyList<FileInfo> GetNextBatch(int batchSize, string filePath)
+    public IReadOnlyList<FileInfo> GetNextBatch(int batchSize, string folderPath)
     {
-        var path = Path.Combine(_options.BasePath, filePath);
+        var path = Path.Combine(_options.BasePath, folderPath);
         if (!Directory.Exists(path))
             return Array.Empty<FileInfo>();
 
@@ -87,7 +87,7 @@ public sealed class FileProcessorService : IFileProcessorService
             .GetFiles()
             .Where(f =>
                 imageExtensions.Contains(f.Extension.ToLowerInvariant()) &&
-                IsFileReady(f))
+                IsFileReady(f.FullName))
             .OrderBy(f => f.CreationTimeUtc)
             .Take(batchSize)
             .ToList();
@@ -95,10 +95,21 @@ public sealed class FileProcessorService : IFileProcessorService
         return files;
     }
 
-    private bool IsFileReady(FileInfo file)
+    private static bool IsFileReady(string filePath)
     {
-        var minAge = TimeSpan.FromSeconds(_options.FileStableSeconds);
-        return (DateTime.UtcNow - file.LastWriteTimeUtc) > minAge;
+        try
+        {
+            using var stream = new FileStream(
+                filePath,
+                FileMode.Open,
+                FileAccess.ReadWrite,   
+                FileShare.None);        
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
     }
 
     private static async Task<bool> TryMoveFileAsync(
@@ -112,7 +123,8 @@ public sealed class FileProcessorService : IFileProcessorService
         {
             try
             {
-                File.Move(source, destination, overwrite: false);
+                bool overwrite = File.Exists(destination) && File.Exists(source);
+                File.Move(source, destination, overwrite: overwrite);
                 return true;
             }
             catch (IOException) when (i < maxAttempts - 1)
@@ -265,42 +277,166 @@ public sealed class FileProcessorService : IFileProcessorService
             });
     }
 
-    public async Task UploadBatchForTestingAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken)
+    public async Task ProcessBatchForTestingWithoutUploadAsync(
+        IReadOnlyList<FileInfo> batch,
+        CancellationToken cancellationToken)
     {
-        var sw = Stopwatch.StartNew();
-        var uploadResults = new ConcurrentBag<(long Size, long Time, int Retries)>();
-        var uploadParallelism = Math.Min(batch.Count, _options.MaxConcurrentUploads);
+        const string compressedExtension = ".jpg";
 
-        _logger.LogInformation("[Upload] Starting batch upload of {Count} files with parallelism {Parallelism}", batch.Count, uploadParallelism);
-        _uploadLogger.LogSectionStart($"Batch Upload ({batch.Count} files)");
+        var processingPath = Path.Combine(_options.BasePath, _options.ProcessingFolder);
+        var compressedPath = Path.Combine(_options.BasePath, _options.CompressedFolder);
+        var uploadablePath = Path.Combine(_options.BasePath, _options.UploadableFolder);
+        var failedPath = Path.Combine(_options.BasePath, _options.FailedFolder);
+
+        var batchSw = Stopwatch.StartNew();
+        int succeeded = 0;
+        int failed = 0;
+        int skipped = 0;
+        long totalOriginalBytes = 0;
+        long totalCompressedBytes = 0;
+
+        _compressionLogger.LogSectionStart($"Batch {batch.Count} files");
+
+        foreach (var file in batch)
+        {
+            var originalFileName = file.Name;
+            var compressedFileName = Path.GetFileNameWithoutExtension(originalFileName) + compressedExtension;
+            var processingFilePath = Path.Combine(processingPath, originalFileName);
+            var compressedFilePath = Path.Combine(compressedPath, compressedFileName);
+            var uploadableFilePath = Path.Combine(uploadablePath, compressedFileName);
+            var failedFilePath = Path.Combine(failedPath, originalFileName);
+
+            try
+            {
+                if (!file.Exists)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                if (!IsFileReady(file.FullName))
+                {
+                    _logger.LogDebug("Skipping {File} — still being written", originalFileName);
+                    skipped++;
+                    continue;
+                }
+
+                long originalBytes = file.Length;
+                File.Move(file.FullName, processingFilePath, overwrite: true);
+
+                var itemSw = Stopwatch.StartNew();
+
+                bool success = await _compressionService.CompressToJpegAsync(
+                    processingFilePath,
+                    compressedFilePath,
+                    _options.CompressionQuality,
+                    _options.TransparencyBackground,
+                    cancellationToken);
+
+                itemSw.Stop();
+
+                if (!success)
+                {
+                    _logger.LogWarning("Compression returned failure for {File}", originalFileName);
+                    File.Move(processingFilePath, failedFilePath, overwrite: true);
+                    failed++;
+                    continue;
+                }
+
+                long compressedBytes = new FileInfo(compressedFilePath).Length;
+                totalOriginalBytes += originalBytes;
+                totalCompressedBytes += compressedBytes;
+                succeeded++;
+
+                _compressionLogger.LogCompressionResult(
+                    originalFileName,
+                    originalBytes,
+                    compressedBytes,
+                    itemSw.ElapsedMilliseconds);
+
+                File.Delete(processingFilePath);
+
+                if (!await TryMoveFileAsync(compressedFilePath, uploadableFilePath, cancellationToken))
+                {
+                    _logger.LogWarning("Could not move {File} to uploadable after retries", originalFileName);
+                    failed++;
+                    succeeded--; // counted too early above — correct it
+                    continue;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error compressing {FileName}", originalFileName);
+                if (File.Exists(processingFilePath))
+                    File.Move(processingFilePath, failedFilePath, overwrite: true);
+                failed++;
+            }
+        }
+
+        batchSw.Stop();
+
+        _compressionLogger.LogCompressionBatchSummary(
+            succeeded,
+            totalOriginalBytes,
+            totalCompressedBytes,
+            batchSw.ElapsedMilliseconds,
+            failed,
+            skipped);
+
+        _compressionLogger.LogSectionEnd($"Batch {batch.Count} files");
+
+        _logger.LogInformation(
+            "[Compression] Batch done — {Ok} ok / {Fail} fail / {Skip} skip in {Ms} ms",
+            succeeded, failed, skipped, batchSw.ElapsedMilliseconds);
+    }
+
+    public async Task UploadBatchForTestingAsync(
+        IReadOnlyList<FileInfo> batch,
+        CancellationToken cancellationToken)
+    {
+        var failedPath = Path.Combine(_options.BasePath, _options.FailedFolder);
+        var parallelism = Math.Min(batch.Count, _options.MaxConcurrentUploads);
+
+        var batchSw = Stopwatch.StartNew();
+        int succeeded = 0;
+        int failed = 0;
+        int totalRetries = 0;
+        long totalBytes = 0;
+
+        _uploadLogger.LogSectionStart($"Batch {batch.Count} files  parallelism={parallelism}");
 
         await Parallel.ForEachAsync(
             batch,
-            new ParallelOptions { MaxDegreeOfParallelism = uploadParallelism, CancellationToken = cancellationToken },
-            async (fileInfo, ct) =>
+            new ParallelOptions
             {
-                var fileName = fileInfo.Name;
-                var uploadableFilePath = fileInfo.FullName;
-                var fileSize = fileInfo.Length;
-                var failedPath = Path.Combine(_options.BasePath, _options.FailedFolder);
+                MaxDegreeOfParallelism = parallelism,
+                CancellationToken = cancellationToken
+            },
+            async (file, ct) =>
+            {
+                if (!file.Exists) return;
 
-                await _uploadSemaphore.WaitAsync(ct);
+                var fileName = file.Name;
+                var filePath = file.FullName;
+                var fileBytes = file.Length;
+                var uploadResult = new UploadResult { Success = false };
+                int retryCount = 0;
+
                 var itemSw = Stopwatch.StartNew();
+
                 try
                 {
-                    UploadResult uploadResult = new UploadResult { Success = false };
-                    int retryCount = 0;
-
                     while (!uploadResult.Success && retryCount < _options.MaxRetryAttempts)
                     {
-                        uploadResult = await _uploadService.UploadImageAsync(uploadableFilePath, fileName, ct);
+                        uploadResult = await _uploadService.UploadImageAsync(filePath, fileName, ct);
 
                         if (!uploadResult.Success)
                         {
                             retryCount++;
                             if (retryCount < _options.MaxRetryAttempts)
                             {
-                                _logger.LogWarning("Upload retry {Retry}/{Max} for {File}", retryCount, _options.MaxRetryAttempts, fileName);
+                                _logger.LogWarning("Upload retry {Retry}/{Max} for {File}",
+                                    retryCount, _options.MaxRetryAttempts, fileName);
                                 await Task.Delay(_options.UploadRetryDelayMs, ct);
                             }
                         }
@@ -310,171 +446,66 @@ public sealed class FileProcessorService : IFileProcessorService
 
                     if (uploadResult.Success)
                     {
-                        await _updateHasuraService.UpdateProductImagesAsync(uploadResult.S3Key!, ct);
-                        _uploadLogger.LogUploadResult(fileName, fileSize, itemSw.ElapsedMilliseconds, retryCount);
-                        uploadResults.Add((fileSize, itemSw.ElapsedMilliseconds, retryCount));
-                        File.Delete(uploadableFilePath);
+                        Interlocked.Increment(ref succeeded);
+                        Interlocked.Add(ref totalBytes, fileBytes);
+                        Interlocked.Add(ref totalRetries, retryCount);
+
+                        _uploadLogger.LogUploadResult(fileName, fileBytes, itemSw.ElapsedMilliseconds, retryCount);
+
+                        _ = Task.Run(async () =>
+                        {
+                            try
+                            {
+                                bool result = await _updateHasuraService.UpdateProductImagesAsync(
+                                    uploadResult.S3Key!, CancellationToken.None);
+                                if (result)
+                                    _logger.LogDebug("Product image update succeeded for {Key}", uploadResult.S3Key);
+                                else
+                                    _logger.LogWarning("Product image update failed for {Key}", uploadResult.S3Key);
+                            }
+                            catch (Exception ex)
+                            {
+                                _logger.LogWarning(ex, "Product image update failed for {Key}", uploadResult.S3Key);
+                            }
+                        }, CancellationToken.None);
+
+                        File.Delete(filePath);
                     }
                     else
                     {
-                        _logger.LogError("Upload failed for {File} after maximum retries.", fileName);
-                        var failedCompressedPath = Path.Combine(failedPath, fileName);
-                        File.Move(uploadableFilePath, failedCompressedPath, overwrite: true);
+                        itemSw.Stop();
+                        Interlocked.Increment(ref failed);
+                        _logger.LogError("Upload failed for {File} after {Max} retries",
+                            fileName, _options.MaxRetryAttempts);
+                        File.Move(filePath, Path.Combine(failedPath, fileName), overwrite: true);
                     }
                 }
                 catch (Exception ex)
                 {
+                    itemSw.Stop();
+                    Interlocked.Increment(ref failed);
                     _logger.LogError(ex, "Unexpected error during upload of {File}", fileName);
                 }
-                finally
-                {
-                    _statusNotifier.RequestStatusUpdateIfNeeded();
-                    _uploadSemaphore.Release();
-                }
             });
 
-        sw.Stop();
+        batchSw.Stop();
 
-        if (uploadResults.Any())
-        {
-            var totalMB = uploadResults.Sum(r => r.Size) / 1024.0 / 1024.0;
-            var avgTime = uploadResults.Average(r => r.Time);
-            var totalRetries = uploadResults.Sum(r => r.Retries);
-            _uploadLogger.LogUploadSummary(uploadResults.Count, totalMB, avgTime, totalRetries);
-        }
+        _uploadLogger.LogUploadBatchSummary(
+            succeeded,
+            totalBytes,
+            batchSw.ElapsedMilliseconds,
+            failed,
+            totalRetries);
 
-        _logger.LogInformation("[Upload] Completed batch upload of {Count} files in {Time} ms", batch.Count, sw.ElapsedMilliseconds);
-        _uploadLogger.Log($"Total Batch Upload time: {sw.ElapsedMilliseconds} ms", "TIMER");
-        _uploadLogger.LogSectionEnd($"Batch Upload ({batch.Count} files)");
-    }
+        _uploadLogger.LogSectionEnd($"Batch {batch.Count} files");
 
-    public async Task ProcessBatchForTestingWithoutUploadAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken)
-    {
-        _metricsLogger.LogSystemMetricsBanner($"Before batch ({batch.Count} files)");
-        _metricsLogger.LogSystemMetrics(_metricsCollector.Collect());
-
-        var sw = Stopwatch.StartNew();
-        var results = new ConcurrentBag<CompressionResult>();
-        var compressedExtension = ".jpg";
-
-        _logger.LogInformation("[Processing] Starting batch compression test for {Count} files to {Extension}", batch.Count, compressedExtension);
-        _compressionLogger.LogSectionStart($"Batch Processing Test: {compressedExtension} ({batch.Count} files)");
-
-        var maxParallelism = Math.Min(batch.Count, _options.MaxConcurrentCompressions);
-
-        await Parallel.ForEachAsync(
-            batch,
-            new ParallelOptions { MaxDegreeOfParallelism = maxParallelism, CancellationToken = cancellationToken },
-            async (fileInfo, ct) =>
-            {
-                var processingPath = Path.Combine(_options.BasePath, _options.ProcessingFolder);
-                var compressedPath = Path.Combine(_options.BasePath, _options.CompressedFolder);
-                var uploadablePath = Path.Combine(_options.BasePath, _options.UploadableFolder);
-                var failedPath = Path.Combine(_options.BasePath, _options.FailedFolder);
-
-                var originalFileName = fileInfo.Name;
-                var compressedFileName = Path.GetFileNameWithoutExtension(originalFileName) + compressedExtension;
-                var processingFilePath = Path.Combine(processingPath, originalFileName);
-                var compressedFilePath = Path.Combine(compressedPath, compressedFileName);
-                var uploadableFilePath = Path.Combine(uploadablePath, compressedFileName);
-                var failedFilePath = Path.Combine(failedPath, originalFileName);
-
-                try
-                {
-                    if (!fileInfo.Exists) return;
-
-                    File.Move(fileInfo.FullName, processingFilePath, overwrite: true);
-                    _statusNotifier.RequestStatusUpdateIfNeeded();
-
-                    await _compressionSemaphore.WaitAsync(ct);
-                    var itemSw = Stopwatch.StartNew();
-                    try
-                    {
-                        bool success = await _compressionService.CompressToJpegAsync(
-                            processingFilePath,
-                            compressedFilePath,
-                            _options.CompressionQuality,
-                            _options.TransparencyBackground,
-                            ct);
-
-                        itemSw.Stop();
-
-                        if (!success)
-                        {
-                            _logger.LogWarning("Compression service returned failure for {File}", originalFileName);
-                            File.Move(processingFilePath, failedFilePath, overwrite: true);
-                            return;
-                        }
-
-                        var compressedFileInfo = new FileInfo(compressedFilePath);
-                        var result = new CompressionResult
-                        {
-                            OriginalFileName = originalFileName,
-                            Format = "JPEG",
-                            OriginalSize = fileInfo.Length,
-                            CompressedSize = compressedFileInfo.Length,
-                            CompressionTimeMs = itemSw.ElapsedMilliseconds,
-                            Distance = 0,
-                            Effort = 0,
-                            Modular = false
-                        };
-
-                        results.Add(result);
-
-                        _compressionLogger.LogCompressionResult(
-                            result.OriginalFileName,
-                            result.Format,
-                            result.Distance,
-                            result.Effort,
-                            result.Modular,
-                            result.OriginalSize,
-                            result.CompressedSize,
-                            result.CompressionTimeMs
-                        );
-
-                        File.Delete(processingFilePath);
-
-                        if (!await TryMoveFileAsync(compressedFilePath, uploadableFilePath, ct))
-                        {
-                            _logger.LogWarning("Could not move {File} to Uploadable after retries, skipping", originalFileName);
-                            return;
-                        }
-                    }
-                    finally
-                    {
-                        _compressionSemaphore.Release();
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Error compressing {FileName}", originalFileName);
-                    if (File.Exists(processingFilePath))
-                        File.Move(processingFilePath, failedFilePath, overwrite: true);
-                }
-                finally
-                {
-                    _statusNotifier.RequestStatusUpdateIfNeeded();
-                }
-            });
-
-        sw.Stop();
-
-        _metricsLogger.LogSystemMetricsBanner($"After batch ({batch.Count} files)");
-        _metricsLogger.LogSystemMetrics(_metricsCollector.Collect());
-
-        if (results.Any())
-        {
-            var count = results.Count;
-            var avgRatio = results.Average(r => (double)r.CompressedSize / r.OriginalSize * 100);
-            var avgTime = results.Average(r => r.CompressionTimeMs);
-            var savedMB = results.Sum(r => r.OriginalSize - r.CompressedSize) / 1024.0 / 1024.0;
-
-            _compressionLogger.LogCompressionSummary("JPEG-Test-Batch", count, avgRatio, avgTime, savedMB);
-        }
-
-        _logger.LogInformation("[Processing] Completed batch compression test for {Count} files to {Extension} in {Time} ms", batch.Count, compressedExtension, sw.ElapsedMilliseconds);
-        _compressionLogger.Log($"Total Batch Test time: {sw.ElapsedMilliseconds} ms", "TIMER");
-        _compressionLogger.LogSectionEnd($"Batch Processing Test: {compressedExtension} ({batch.Count} files)");
+        _logger.LogInformation(
+            "[Upload] Batch done — {Ok} ok / {Fail} fail in {Ms} ms  ({MB:F2} MB @ {Speed:F2} MB/s)",
+            succeeded,
+            failed,
+            batchSw.ElapsedMilliseconds,
+            totalBytes / 1_048_576.0,
+            batchSw.ElapsedMilliseconds > 0 ? totalBytes / 1_048_576.0 / (batchSw.ElapsedMilliseconds / 1000.0) : 0);
     }
 
 
@@ -610,16 +641,16 @@ public sealed class FileProcessorService : IFileProcessorService
                         formatResults.Add(result!);
                         results.Add(result!);
 
-                        _compressionLogger.LogCompressionResult(
-                            result!.OriginalFileName,
-                            result.Format,
-                            result.Distance,
-                            result.Effort,
-                            result.Modular,
-                            result.OriginalSize,
-                            result.CompressedSize,
-                            result.CompressionTimeMs
-                        );
+                        //_compressionLogger.LogCompressionResult(
+                        //    result!.OriginalFileName,
+                        //    result.Format,
+                        //    result.Distance,
+                        //    result.Effort,
+                        //    result.Modular,
+                        //    result.OriginalSize,
+                        //    result.CompressedSize,
+                        //    result.CompressionTimeMs
+                        //);
                     }
 
                     File.Delete(processingFilePath);
@@ -673,13 +704,13 @@ public sealed class FileProcessorService : IFileProcessorService
             var avgTime = group.Average(r => r.CompressionTimeMs);
             var savedMB = group.Sum(r => r.OriginalSize - r.CompressedSize) / 1024.0 / 1024.0;
 
-            _compressionLogger.LogCompressionSummary(
-                group.Key,
-                count,
-                avgRatio,
-                avgTime,
-                savedMB
-            );
+            //_compressionLogger.LogCompressionSummary(
+            //    group.Key,
+            //    count,
+            //    avgRatio,
+            //    avgTime,
+            //    savedMB
+            //);
         }
 
         _compressionLogger.Log($"Total test time: {sw.ElapsedMilliseconds} ms");

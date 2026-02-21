@@ -4,40 +4,36 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageDealer.Monitoring;
 
-/// <summary>
-/// Samples CPU, RAM and process metrics.  CPU percentage is computed as a
-/// delta between successive calls, so the first call always returns 0 % for
-/// CPU — subsequent calls return the real value.
-/// </summary>
-[System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public sealed class SystemMetricsCollector : IDisposable
 {
     private readonly ILogger<SystemMetricsCollector> _logger;
     private readonly Process _currentProcess;
+    private readonly object _lock = new();
 
-    // State for CPU delta calculation
     private TimeSpan _lastProcessorTime = TimeSpan.Zero;
     private DateTime _lastSampleTime = DateTime.MinValue;
 
-    // State for GC delta calculation
     private int _lastGen0 = GC.CollectionCount(0);
     private int _lastGen1 = GC.CollectionCount(1);
     private int _lastGen2 = GC.CollectionCount(2);
 
-    // System-wide CPU — Windows PerformanceCounter, lazily created
+    private const int ThreadCountSampleInterval = 5;
+    private int _collectCount;
+    private int _lastThreadCount;
+
     private PerformanceCounter? _cpuCounter;
 
     public SystemMetricsCollector(ILogger<SystemMetricsCollector> logger)
     {
         _logger = logger;
         _currentProcess = Process.GetCurrentProcess();
+        _lastThreadCount = _currentProcess.Threads.Count;
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
             try
             {
                 _cpuCounter = new PerformanceCounter("Processor", "% Processor Time", "_Total", readOnly: true);
-                // First call always returns 0 — discard it now so the first real sample is accurate
                 _ = _cpuCounter.NextValue();
             }
             catch (Exception ex)
@@ -48,19 +44,14 @@ public sealed class SystemMetricsCollector : IDisposable
         }
     }
 
-    /// <summary>
-    /// Collects a fresh snapshot.  Safe to call from multiple threads
-    /// (internally synchronised on <c>this</c> for the delta state).
-    /// </summary>
     public SystemMetricsSnapshot Collect()
     {
-        lock (this)
+        lock (_lock)
         {
             _currentProcess.Refresh();
 
             var now = DateTime.UtcNow;
 
-            // ── System CPU ────────────────────────────────────────────────────
             double systemCpu = 0;
             if (_cpuCounter != null)
             {
@@ -71,7 +62,6 @@ public sealed class SystemMetricsCollector : IDisposable
                 }
             }
 
-            // ── Process CPU (delta) ───────────────────────────────────────────
             double processCpu = 0;
             var currentProcessorTime = _currentProcess.TotalProcessorTime;
             if (_lastSampleTime != DateTime.MinValue)
@@ -87,15 +77,16 @@ public sealed class SystemMetricsCollector : IDisposable
             _lastProcessorTime = currentProcessorTime;
             _lastSampleTime = now;
 
-            // ── Memory ────────────────────────────────────────────────────────
             GetRamInfo(out long totalRamMB, out long availableRamMB);
             long usedRamMB = totalRamMB - availableRamMB;
-
             long workingSetMB = _currentProcess.WorkingSet64 / (1024 * 1024);
             long privateMemMB = _currentProcess.PrivateMemorySize64 / (1024 * 1024);
             long gcHeapMB = GC.GetTotalMemory(forceFullCollection: false) / (1024 * 1024);
 
-            // ── GC deltas ─────────────────────────────────────────────────────
+            ++_collectCount;
+            if (_collectCount % ThreadCountSampleInterval == 0)
+                _lastThreadCount = _currentProcess.Threads.Count;
+
             int gen0 = GC.CollectionCount(0);
             int gen1 = GC.CollectionCount(1);
             int gen2 = GC.CollectionCount(2);
@@ -111,7 +102,7 @@ public sealed class SystemMetricsCollector : IDisposable
                 ProcessWorkingSetMB = workingSetMB,
                 ProcessPrivateMemoryMB = privateMemMB,
                 GcHeapMB = gcHeapMB,
-                ThreadCount = _currentProcess.Threads.Count,
+                ThreadCount = _lastThreadCount,
                 DeltaGen0 = gen0 - _lastGen0,
                 DeltaGen1 = gen1 - _lastGen1,
                 DeltaGen2 = gen2 - _lastGen2,
@@ -124,8 +115,6 @@ public sealed class SystemMetricsCollector : IDisposable
             return snapshot;
         }
     }
-
-    // ── Windows / Linux RAM helpers ───────────────────────────────────────────
 
     private static void GetRamInfo(out long totalMB, out long availableMB)
     {
@@ -143,16 +132,16 @@ public sealed class SystemMetricsCollector : IDisposable
         }
         else
         {
-            // Fallback: read /proc/meminfo on Linux
             try
             {
-                var lines = File.ReadAllLines("/proc/meminfo");
-                foreach (var line in lines)
+                foreach (var line in File.ReadLines("/proc/meminfo"))
                 {
                     if (line.StartsWith("MemTotal:"))
                         totalMB = ParseKbLine(line) / 1024;
                     else if (line.StartsWith("MemAvailable:"))
                         availableMB = ParseKbLine(line) / 1024;
+
+                    if (totalMB > 0 && availableMB > 0) break;
                 }
             }
             catch { /* Unsupported platform — leave at 0 */ }
@@ -164,8 +153,6 @@ public sealed class SystemMetricsCollector : IDisposable
         var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         return parts.Length >= 2 && long.TryParse(parts[1], out var kb) ? kb : 0;
     }
-
-    // ── P/Invoke ──────────────────────────────────────────────────────────────
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
     private sealed class MEMORYSTATUSEX

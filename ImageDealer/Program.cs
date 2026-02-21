@@ -6,6 +6,7 @@ using ImageDealer.Models.Keycloak;
 using ImageDealer.Monitoring;
 using ImageDealer.Services;
 using ImageDealer.Services.BackgroundServices;
+using System.Diagnostics;
 using System.Reflection;
 
 #pragma warning disable CA1416
@@ -65,12 +66,10 @@ builder.Services.AddHostedService<SystemMetricsBackgroundService>();
 builder.Services.AddHttpClient<IKeycloakService, KeycloakService>()
     .ConfigureHttpClient(client =>
     {
-        client.BaseAddress = builder.Configuration.GetValue<bool>("Testing:Enabled") && builder.Configuration.GetValue<bool>("Testing:TestPC:Enabled")
-        ? new Uri(builder.Configuration["Testing:TestPC:KeycloakBaseAddress"]!)
-        : new Uri(builder.Configuration["Keycloak:BaseAddress"]!);
-
+        client.BaseAddress = new Uri(builder.Configuration["Keycloak:BaseAddress"]!);
         client.Timeout = TimeSpan.FromSeconds(30);
     });
+
 builder.Services.AddSingleton<IKeycloakTokenCache, KeycloakTokenCache>();
 
 if (!(builder.Configuration.GetValue<bool>("Testing:Enabled") && builder.Configuration.GetValue<bool>("Testing:OnlyImageDealer")))
@@ -83,10 +82,7 @@ builder.Services.AddHttpClient<IS3UrlService, S3UrlService>()
     .AddHttpMessageHandler<KeycloakTokenHandler>()
     .ConfigureHttpClient(client =>
     {
-        client.BaseAddress = builder.Configuration.GetValue<bool>("Testing:Enabled") && builder.Configuration.GetValue<bool>("Testing:TestPC:Enabled")
-        ? new Uri(builder.Configuration["Testing:TestPC:ApiBaseAddress"] + builder.Configuration["Api:S3UrlEndpoint"])
-        : new Uri(builder.Configuration["Api:BaseAddress"] + builder.Configuration["Api:S3UrlEndpoint"]);
-
+        client.BaseAddress = new Uri(builder.Configuration["Api:BaseAddress"] + builder.Configuration["Api:S3UrlEndpoint"]);
         client.Timeout = TimeSpan.FromSeconds(30);
     });
 
@@ -94,10 +90,7 @@ builder.Services.AddHttpClient<IProductImageUpdateService, ProductImageUpdateSer
     .AddHttpMessageHandler<KeycloakTokenHandler>()
     .ConfigureHttpClient(client =>
     {
-        client.BaseAddress = builder.Configuration.GetValue<bool>("Testing:Enabled") && builder.Configuration.GetValue<bool>("Testing:TestPC:Enabled")
-        ? new Uri(builder.Configuration["Testing:TestPC:ApiBaseAddress"] + builder.Configuration["Api:ProductsEndpoint"])
-        : new Uri(builder.Configuration["Api:BaseAddress"] + builder.Configuration["Api:ProductsEndpoint"]);
-
+        client.BaseAddress = new Uri(builder.Configuration["Api:BaseAddress"] + builder.Configuration["Api:ProductsEndpoint"]);
         client.Timeout = TimeSpan.FromSeconds(30);
     });
 
@@ -123,5 +116,7 @@ if (builder.Configuration.GetValue<bool>("Testing:Enabled"))
 
 // Build and run the host
 var host = builder.Build();
+
+Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
 
 host.Run();

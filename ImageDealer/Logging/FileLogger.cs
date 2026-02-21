@@ -1,148 +1,250 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace ImageDealer.Logging
 {
     public sealed class FileLogger : IDisposable
     {
-        private readonly string _path;
-        private readonly BlockingCollection<string> _logQueue = new(new ConcurrentQueue<string>());
+
+        private const int QueueCapacity = 2_000;
+        private const int FlushEveryLines = 25;
+        private const int FlushEveryMs = 2_000;
+        private const long MaxFileSizeBytes = 50L * 1024 * 1024;
+
+        private readonly string _baseLogPath;
+        private readonly BlockingCollection<string> _queue;
         private readonly Task _writeTask;
-        private bool _disposed;
+        private volatile bool _disposed;
+        private long _droppedCount;
 
         public FileLogger(string path)
         {
-            _path = path ?? throw new ArgumentNullException(nameof(path));
+            _baseLogPath = path ?? throw new ArgumentNullException(nameof(path));
 
-            var dir = Path.GetDirectoryName(_path);
-            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
+            EnsureDirectory(path);
 
-            _writeTask = Task.Run(ProcessQueue);
+            _queue = new BlockingCollection<string>(new ConcurrentQueue<string>(), QueueCapacity);
+            _writeTask = Task.Factory.StartNew(
+                ProcessQueue,
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
         }
 
         public void Log(string message, string tag = "PERF")
         {
             if (_disposed) return;
 
-            try
-            {
-                var line = $"{DateTime.UtcNow:O} [{tag}] {message}";
-                _logQueue.Add(line);
-            }
-            catch (InvalidOperationException) { }
+            var line = $"{DateTime.UtcNow:O} [{tag,-9}] {message}";
+
+            if (!_queue.TryAdd(line))
+                Interlocked.Increment(ref _droppedCount);
+        }
+
+        public void LogSectionStart(string sectionName) =>
+            Log($"━━━ START {sectionName} ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━", "SECTION");
+
+        public void LogSectionEnd(string sectionName) =>
+            Log($"━━━ END   {sectionName} ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━", "SECTION");
+
+        public void LogCompressionResult(
+            string fileName,
+            long originalBytes,
+            long compressedBytes,
+            long elapsedMs)
+        {
+            double savedPct = originalBytes > 0
+                ? (1.0 - (double)compressedBytes / originalBytes) * 100.0
+                : 0.0;
+
+            var line = string.Format(
+                "{0,-40} | {1,8:F1} KB → {2,8:F1} KB | saved {3,5:F1}% | {4,5} ms",
+                TruncateFileName(fileName, 40),
+                originalBytes / 1024.0,
+                compressedBytes / 1024.0,
+                savedPct,
+                elapsedMs);
+
+            Log(line, "COMPRESS");
+        }
+
+        public void LogCompressionBatchSummary(
+            int fileCount,
+            long totalOriginalBytes,
+            long totalCompressedBytes,
+            long elapsedMs,
+            int failedCount = 0,
+            int skippedCount = 0)
+        {
+            double savedPct = totalOriginalBytes > 0
+                ? (1.0 - (double)totalCompressedBytes / totalOriginalBytes) * 100.0
+                : 0.0;
+
+            double throughput = elapsedMs > 0
+                ? fileCount / (elapsedMs / 1000.0)
+                : 0;
+
+            var line = string.Format(
+                "Files={0,3} ok  {1,2} fail  {2,2} skip | " +
+                "{3,8:F2} MB → {4,8:F2} MB | saved {5,5:F1}% | " +
+                "{6,5} ms  ({7,5:F1} files/s)",
+                fileCount,
+                failedCount,
+                skippedCount,
+                totalOriginalBytes / 1_048_576.0,
+                totalCompressedBytes / 1_048_576.0,
+                savedPct,
+                elapsedMs,
+                throughput);
+
+            Log(line, "C-BATCH");
+        }
+
+        public void LogUploadResult(
+            string fileName,
+            long bytes,
+            long elapsedMs,
+            int retries)
+        {
+            double speedMbps = elapsedMs > 0
+                ? bytes / 1_048_576.0 / (elapsedMs / 1000.0)
+                : 0;
+
+            var line = string.Format(
+                "{0,-40} | {1,8:F1} KB | {2,5} ms | {3,5:F2} MB/s | retries={4}",
+                TruncateFileName(fileName, 40),
+                bytes / 1024.0,
+                elapsedMs,
+                speedMbps,
+                retries);
+
+            Log(line, "UPLOAD");
+        }
+
+        public void LogUploadBatchSummary(
+            int fileCount,
+            long totalBytes,
+            long elapsedMs,
+            int failedCount = 0,
+            int totalRetries = 0)
+        {
+            double avgSpeedMbps = elapsedMs > 0
+                ? totalBytes / 1_048_576.0 / (elapsedMs / 1000.0)
+                : 0;
+
+            double throughput = elapsedMs > 0
+                ? fileCount / (elapsedMs / 1000.0)
+                : 0;
+
+            var line = string.Format(
+                "Files={0,3} ok  {1,2} fail | " +
+                "{2,8:F2} MB total | {3,5} ms | " +
+                "avg {4,5:F2} MB/s | {5,5:F1} files/s | retries={6}",
+                fileCount,
+                failedCount,
+                totalBytes / 1_048_576.0,
+                elapsedMs,
+                avgSpeedMbps,
+                throughput,
+                totalRetries);
+
+            Log(line, "U-BATCH");
         }
 
         private void ProcessQueue()
         {
             try
             {
-                using var writer = new StreamWriter(_path, append: true) { AutoFlush = true };
-                foreach (var line in _logQueue.GetConsumingEnumerable())
+                var currentPath = BuildRotatedPath();
+                var writer = OpenWriter(currentPath);
+                var lastFlushTime = Environment.TickCount64;
+                int pendingLines = 0;
+                var today = DateTime.UtcNow.Date;
+
+                try
                 {
-                    writer.WriteLine(line);
+                    foreach (var line in _queue.GetConsumingEnumerable())
+                    {
+                        var now = DateTime.UtcNow;
+                        if (now.Date != today || new FileInfo(currentPath).Length >= MaxFileSizeBytes)
+                        {
+                            writer.Flush();
+                            writer.Dispose();
+                            today = now.Date;
+                            currentPath = BuildRotatedPath(now);
+                            writer = OpenWriter(currentPath);
+                            pendingLines = 0;
+                        }
+
+                        writer.WriteLine(line);
+                        pendingLines++;
+
+                        var ticksNow = Environment.TickCount64;
+                        if (pendingLines >= FlushEveryLines || ticksNow - lastFlushTime >= FlushEveryMs)
+                        {
+                            writer.Flush();
+                            pendingLines = 0;
+                            lastFlushTime = ticksNow;
+                        }
+                    }
+
+                    writer.Flush();
+
+                    long dropped = Interlocked.Read(ref _droppedCount);
+                    if (dropped > 0)
+                        writer.WriteLine($"{DateTime.UtcNow:O} [WARNING  ] {dropped} log messages were dropped due to queue saturation");
+
+                    writer.Flush();
+                }
+                finally
+                {
+                    writer.Dispose();
                 }
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Critical Logger Error: {ex}");
+                Console.Error.WriteLine($"[FileLogger FATAL] {ex}");
             }
         }
 
-        public void LogSectionStart(string sectionName)
+        private string BuildRotatedPath(DateTime? dt = null)
         {
-            Log($"----- START {sectionName} -----", "SECTION");
+            var date = (dt ?? DateTime.UtcNow).ToString("yyyy-MM-dd");
+            var dir = Path.GetDirectoryName(_baseLogPath) ?? ".";
+            var stem = Path.GetFileNameWithoutExtension(_baseLogPath);
+            var ext = Path.GetExtension(_baseLogPath);
+            return Path.Combine(dir, $"{stem}_{date}{ext}");
         }
 
-        public void LogSectionEnd(string sectionName)
+        private static StreamWriter OpenWriter(string path)
         {
-            Log($"----- END {sectionName} -----", "SECTION");
+            EnsureDirectory(path);
+            return new StreamWriter(path, append: true) { AutoFlush = false };
         }
 
-        public void LogCompressionResult(
-            string fileName,
-            string format,
-            double? distance,
-            int? effort,
-            bool? modular,
-            long originalSize,
-            long compressedSize,
-            long compressionTimeMs)
+        private static void EnsureDirectory(string path)
         {
-            var line = string.Format(
-                "{0,-20} | {1,-18} | d={2,5} | e={3,2} | m={4,-5} | Original: {5,8:F1} KB | Compressed: {6,8:F1} KB | Time: {7,5} ms",
-                fileName,
-                format,
-                distance ?? 0.0,
-                effort ?? 0,
-                modular ?? false,
-                originalSize / 1024.0,
-                compressedSize / 1024.0,
-                compressionTimeMs);
-
-            Log(line, "COMPRESS");
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+                Directory.CreateDirectory(dir);
         }
 
-        public void LogCompressionSummary(
-            string format,
-            int fileCount,
-            double avgRatioPercent,
-            double avgTimeMs,
-            double totalSavedMB)
-        {
-            var line = string.Format(
-                "{0,-25} | Files: {1,3} | Avg Ratio: {2,6:F2}% | Avg Time: {3,6:F0} ms | Saved: {4,8:F2} MB",
-                format,
-                fileCount,
-                avgRatioPercent,
-                avgTimeMs,
-                totalSavedMB);
-
-            Log(line, "C-SUMMARY");
-        }
-
-        public void LogUploadResult(string fileName, long size, long timeMs, int retries)
-        {
-            var line = string.Format(
-                "{0,-20} | UPLOAD             | Size: {1,8:F1} KB | Time: {2,6} ms | Retries: {3,1}",
-                fileName,
-                size / 1024.0,
-                timeMs,
-                retries);
-
-            Log(line, "UPLOAD");
-        }
-
-        public void LogUploadSummary(int fileCount, double totalMB, double avgTimeMs, int totalRetries)
-        {
-            var line = string.Format(
-                "UPLOAD SUMMARY            | Files: {0,3} | Total: {1,8:F2} MB | Avg Time: {2,6:F0} ms | Total Retries: {3,2}",
-                fileCount,
-                totalMB,
-                avgTimeMs,
-                totalRetries);
-
-            Log(line, "U-SUMMARY");
-        }
+        private static string TruncateFileName(string name, int max) =>
+            name.Length <= max ? name : "…" + name[^(max - 1)..];
 
         public void Dispose()
         {
             if (_disposed) return;
             _disposed = true;
-            _logQueue.CompleteAdding();
-            try
-            {
-                _writeTask.Wait(TimeSpan.FromSeconds(5));
-            }
-            catch { }
-            finally
-            {
-                _logQueue.Dispose();
-            }
+
+            _queue.CompleteAdding();
+
+            try { _writeTask.Wait(TimeSpan.FromSeconds(5)); }
+            catch { /* best effort */ }
+            finally { _queue.Dispose(); }
         }
     }
 }

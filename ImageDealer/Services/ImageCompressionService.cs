@@ -41,12 +41,15 @@ namespace ImageDealer.Services
         public ImageCompressionService(ILogger<ImageCompressionService> logger)
         {
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+
+            NetVips.NetVips.Concurrency = 1;
+            ModuleInitializer.Initialize();
+
             NetVips.Log.SetLogHandler(
                 "VIPS",
                 NetVips.Enums.LogLevelFlags.Warning,
                 (domain, level, message) => { }
             );
-            ModuleInitializer.Initialize();
         }
 
         public async Task<bool> CompressToJpegAsync(
@@ -65,12 +68,6 @@ namespace ImageDealer.Services
             if (!File.Exists(sourcePath))
                 throw new FileNotFoundException("Source image file not found.", sourcePath);
 
-            var destinationDir = Path.GetDirectoryName(destinationPath);
-            if (!string.IsNullOrEmpty(destinationDir) && !Directory.Exists(destinationDir))
-            {
-                Directory.CreateDirectory(destinationDir);
-            }
-
             return await Task.Run(() =>
             {
                 try
@@ -83,54 +80,35 @@ namespace ImageDealer.Services
 
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    NetVips.Image processedImage = image;
-                    bool needsDisposal = false;
+                    bool hasAlpha = image.HasAlpha();
 
-                    try
-                    {
-                        bool hasAlpha = image.HasAlpha();
+                    _logger.LogDebug(
+                        "Processing image for JPEG: {Source} ({Width}x{Height}, Bands: {Bands}, HasAlpha: {HasAlpha})",
+                        sourcePath, image.Width, image.Height, image.Bands, hasAlpha);
 
-                        _logger.LogDebug(
-                            "Processing image for JPEG: {Source} ({Width}x{Height}, Bands: {Bands}, HasAlpha: {HasAlpha})",
-                            sourcePath, image.Width, image.Height, image.Bands, hasAlpha);
+                    var background = hasAlpha ? (transparencyBackground ?? new double[] { 255, 255, 255 }) : null;
+                    using var flattened = hasAlpha ? image.Flatten(background: background) : null;
+                    var processedImage = flattened ?? image;
 
-                        if (hasAlpha)
-                        {
-                            var background = transparencyBackground ?? new double[] { 255, 255, 255 };
-                            processedImage = image.Flatten(background: background);
-                            needsDisposal = true;
+                    cancellationToken.ThrowIfCancellationRequested();
 
-                            _logger.LogDebug("Flattened alpha channel onto RGB({R}, {G}, {B}) background",
-                                background[0], background[1], background[2]);
-                        }
+                    processedImage.Jpegsave(destinationPath,
+                        q: clampedQuality,
+                        subsampleMode: Enums.ForeignSubsample.Off,
+                        optimizeCoding: true,
+                        keep: Enums.ForeignKeep.None,
+                        interlace: false
+                    );
 
-                        cancellationToken.ThrowIfCancellationRequested();
+                    var fileInfo = new FileInfo(destinationPath);
 
-                        processedImage.Jpegsave(destinationPath,
-                            q: clampedQuality,
-                            subsampleMode: Enums.ForeignSubsample.Off,
-                            optimizeCoding: true,
-                            keep: Enums.ForeignKeep.None,
-                            interlace: false
-                        );
+                    _logger.LogDebug(
+                        "Compressed image to JPEG: {Source} -> {Destination} " +
+                        "({Width}x{Height}, Quality: {Quality}, Output: {Size} bytes)",
+                        sourcePath, destinationPath, image.Width, image.Height,
+                        clampedQuality, fileInfo.Length);
 
-                        var fileInfo = new FileInfo(destinationPath);
-
-                        _logger.LogDebug(
-                            "Compressed image to JPEG: {Source} -> {Destination} " +
-                            "({Width}x{Height}, Quality: {Quality}, Output: {Size} bytes)",
-                            sourcePath, destinationPath, image.Width, image.Height,
-                            clampedQuality, fileInfo.Length);
-
-                        return true;
-                    }
-                    finally
-                    {
-                        if (needsDisposal && processedImage != null)
-                        {
-                            processedImage.Dispose();
-                        }
-                    }
+                    return true;
                 }
                 catch (OperationCanceledException)
                 {
@@ -150,45 +128,71 @@ namespace ImageDealer.Services
             }, cancellationToken);
         }
 
-        private static NetVips.Image LoadImage(string sourcePath)
+        private static NetVips.Image? TryLoadWithVips(string sourcePath)
         {
-            var loader = NetVips.Image.FindLoad(sourcePath);
-            if (loader != null)
+            try
             {
+                var loader = NetVips.Image.FindLoad(sourcePath);
+                if (loader == null) return null;
                 return NetVips.Image.NewFromFile(sourcePath, access: Enums.Access.Sequential);
             }
-
-            // Fallback 1: SkiaSharp
-            using var skBitmap = SKBitmap.Decode(sourcePath);
-            if (skBitmap != null)
+            catch
             {
-                using var rgb = skBitmap.Copy(SKColorType.Rgb888x);
-                return NetVips.Image.NewFromMemory(
-                    rgb.Bytes,
-                    rgb.Width,
-                    rgb.Height,
-                    bands: 3,
-                    format: Enums.BandFormat.Uchar);
+                return null;
             }
+        }
 
-            // Fallback 2: System.Drawing
+        private static NetVips.Image? TryLoadWithSkia(string sourcePath)
+        {
+            try
+            {
+                using var skBitmap = SKBitmap.Decode(sourcePath);
+                if (skBitmap == null) return null;
+
+                using var ms = new MemoryStream();
+                if (!skBitmap.Encode(ms, SKEncodedImageFormat.Png, 100))
+                    return null;
+
+                return NetVips.Image.NewFromBuffer(ms.ToArray());
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static NetVips.Image? TryLoadWithSystemDrawing(string sourcePath)
+        {
             try
             {
                 using var bitmap = new System.Drawing.Bitmap(sourcePath);
                 using var converted = new System.Drawing.Bitmap(
-                    bitmap.Width, bitmap.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                    bitmap.Width, bitmap.Height,
+                    System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+
                 using (var g = System.Drawing.Graphics.FromImage(converted))
                     g.DrawImage(bitmap, 0, 0);
 
                 var rect = new System.Drawing.Rectangle(0, 0, converted.Width, converted.Height);
-                var bmpData = converted.LockBits(rect,
+                var bmpData = converted.LockBits(
+                    rect,
                     System.Drawing.Imaging.ImageLockMode.ReadOnly,
                     System.Drawing.Imaging.PixelFormat.Format24bppRgb);
                 try
                 {
                     int stride = Math.Abs(bmpData.Stride);
-                    byte[] pixels = new byte[stride * converted.Height];
-                    System.Runtime.InteropServices.Marshal.Copy(bmpData.Scan0, pixels, 0, pixels.Length);
+                    int rowBytes = converted.Width * 3;
+                    byte[] pixels = new byte[rowBytes * converted.Height];
+
+                    for (int y = 0; y < converted.Height; y++)
+                    {
+                        System.Runtime.InteropServices.Marshal.Copy(
+                            IntPtr.Add(bmpData.Scan0, y * stride),
+                            pixels,
+                            y * rowBytes,
+                            rowBytes);
+                    }
+
                     return NetVips.Image.NewFromMemory(
                         pixels,
                         converted.Width,
@@ -201,25 +205,41 @@ namespace ImageDealer.Services
                     converted.UnlockBits(bmpData);
                 }
             }
-            catch (Exception)
+            catch
             {
-                // System.Drawing couldn't handle it, fall through to Magick.NET
+                return null;
             }
+        }
 
-            // Fallback 3: Magick.NET (last resort)
+        private static NetVips.Image LoadWithMagick(string sourcePath)
+        {
             using var magickImage = new MagickImage(sourcePath);
             magickImage.ColorSpace = ColorSpace.sRGB;
-            var pixelCollection = magickImage.GetPixels();
-            var pixels2 = pixelCollection.ToByteArray(PixelMapping.RGB)
-                ?? throw new InvalidOperationException($"Unable to load image from: {sourcePath}");
+
+            // Use RGBA so NetVips sees the alpha channel and Flatten() can composite
+            // it correctly onto a background. A 3-band image would cause HasAlpha()
+            // to return false and silently discard transparency as undefined pixels.
+            bool hasAlpha = magickImage.HasAlpha;
+            var mapping = hasAlpha ? PixelMapping.RGBA : PixelMapping.RGB;
+            int bands = hasAlpha ? 4 : 3;
+
+            var pixels = magickImage.GetPixels().ToByteArray(mapping)
+                ?? throw new InvalidOperationException(
+                       $"Magick.NET returned null pixel data for: {sourcePath}");
 
             return NetVips.Image.NewFromMemory(
-                pixels2,
+                pixels,
                 (int)magickImage.Width,
                 (int)magickImage.Height,
-                bands: 3,
+                bands: bands,
                 format: Enums.BandFormat.Uchar);
         }
+
+        private static NetVips.Image LoadImage(string sourcePath) =>
+            TryLoadWithVips(sourcePath) ??
+            TryLoadWithSkia(sourcePath) ??
+            TryLoadWithSystemDrawing(sourcePath) ??
+            LoadWithMagick(sourcePath);
 
         public async Task<bool> CompressToJpegXLLossyAsync(
             string sourcePath,

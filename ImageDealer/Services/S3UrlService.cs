@@ -19,6 +19,7 @@ namespace ImageDealer.Services
         private readonly ILogger<S3UrlService> _logger;
         private S3PresignedPost? _cachedPresignedPost;
         private DateTime _presignedPostExpiresAt = DateTime.MinValue;
+        private readonly SemaphoreSlim _cacheLock = new(1, 1);
 
         public S3UrlService(HttpClient httpClient, ILogger<S3UrlService> logger)
         {
@@ -29,12 +30,15 @@ namespace ImageDealer.Services
         public async Task<S3PresignedPost?> GetPresignedPostAsync(CancellationToken cancellationToken)
         {
             if (_cachedPresignedPost != null && DateTime.UtcNow < _presignedPostExpiresAt.AddMinutes(-5))
-            {
                 return _cachedPresignedPost;
-            }
+
+            await _cacheLock.WaitAsync(cancellationToken);
 
             try
             {
+                if (_cachedPresignedPost != null && DateTime.UtcNow < _presignedPostExpiresAt.AddMinutes(-5))
+                    return _cachedPresignedPost;
+
                 var response = await _httpClient.GetAsync("get-upload-url", cancellationToken);
 
                 if (!response.IsSuccessStatusCode)
@@ -60,6 +64,10 @@ namespace ImageDealer.Services
             {
                 _logger.LogError(ex, "Error getting presigned POST URL");
                 return null;
+            }
+            finally
+            {
+                _cacheLock.Release();
             }
         }
     }

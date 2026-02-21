@@ -9,7 +9,8 @@ namespace ImageDealer.Services.BackgroundServices
         private readonly ImageDealerConfiguration _options;
         private readonly TestingConfiguration _testingConfiguration;
         private readonly ProcessingControllerService _processingController;
-        private const int BatchSize = 3;
+        private IReadOnlyList<FileInfo> _testImages = Array.Empty<FileInfo>();
+        private bool _testImagesExist = false;
 
         public TestImagesBackgroundService(
             ILogger<TestImagesBackgroundService> logger,
@@ -35,13 +36,12 @@ namespace ImageDealer.Services.BackgroundServices
                 {
                     await _processingController.WaitForAutoEnabledAsync(stoppingToken);
 
-                    var images = GetTestImages();
-                    if (images.Count > 0)
+                    if (_testImagesExist)
                     {
-                        if (index >= images.Count) index = 0;
-                        var batch = images.Skip(index).Take(BatchSize).ToList();
+                        if (index >= _testImages.Count) index = 0;
+                        var batch = _testImages.Skip(index).Take(_testingConfiguration.BatchSize).ToList();
                         CopyToIncoming(batch);
-                        index = (index + BatchSize) % images.Count;
+                        index = (index + _testingConfiguration.BatchSize) % _testImages.Count;
                     }
 
                     await Task.Delay(TimeSpan.FromSeconds(_testingConfiguration.TestIntervalSeconds), stoppingToken);
@@ -57,9 +57,9 @@ namespace ImageDealer.Services.BackgroundServices
             }
         }
 
-        private IReadOnlyList<FileInfo> GetTestImages()
+        private IReadOnlyList<FileInfo> LoadTestImages()
         {
-            var testImagesPath = _configuration.GetValue<string>("Testing:TestImagesPath");
+            var testImagesPath = _testingConfiguration.TestImagesPath;
 
             if (!Directory.Exists(testImagesPath))
                 return Array.Empty<FileInfo>();
@@ -77,13 +77,12 @@ namespace ImageDealer.Services.BackgroundServices
                 var incomingPath = Path.Combine(_options.BasePath, _options.IncomingFolder);
                 Directory.CreateDirectory(incomingPath);
 
-                if (Directory.GetFiles(incomingPath).Length != 0)
-                    return;
+                if (Directory.EnumerateFiles(incomingPath).Any()) return;
 
                 foreach (var fileInfo in fileInfos)
                 {
                     var destFilePath = Path.Combine(incomingPath, fileInfo.Name);
-                    fileInfo.CopyTo(destFilePath);
+                    fileInfo.CopyTo(destFilePath, overwrite: true);
                 }
             }
             catch (Exception ex)
@@ -94,6 +93,8 @@ namespace ImageDealer.Services.BackgroundServices
 
         public override Task StartAsync(CancellationToken cancellationToken)
         {
+            _testImages = LoadTestImages();
+            if(_testImages.Count > 0) _testImagesExist = true;
             _logger.LogInformation("Test Images Background Service is starting");
             return base.StartAsync(cancellationToken);
         }

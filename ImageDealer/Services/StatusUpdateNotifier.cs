@@ -39,7 +39,7 @@ namespace ImageDealer.Services
             }
         }
 
-        public void RequestStatusUpdate()
+        private void RequestStatusUpdate()
         {
             EventHandler<StatusUpdateEventArgs>? handler;
             lock (_lock)
