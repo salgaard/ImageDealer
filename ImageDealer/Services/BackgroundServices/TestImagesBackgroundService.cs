@@ -77,8 +77,6 @@ namespace ImageDealer.Services.BackgroundServices
                 var incomingPath = Path.Combine(_options.BasePath, _options.IncomingFolder);
                 Directory.CreateDirectory(incomingPath);
 
-                if (Directory.EnumerateFiles(incomingPath).Any()) return;
-
                 foreach (var fileInfo in fileInfos)
                 {
                     var destFilePath = Path.Combine(incomingPath, fileInfo.Name);

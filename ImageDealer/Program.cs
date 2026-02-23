@@ -29,6 +29,7 @@ builder.Services.Configure<HostOptions>(options =>
 
 // Persistent Performance Logging
 builder.Services.AddKeyedSingleton("compression", new FileLogger("logs/compression.log"));
+builder.Services.AddKeyedSingleton("compression_algorithm_performance", new FileLogger("logs/compression_algorithm_performance.log"));
 builder.Services.AddKeyedSingleton("upload", new FileLogger("logs/upload.log"));
 builder.Services.AddKeyedSingleton("metrics", new FileLogger("logs/system_metrics.log"));
 
@@ -100,7 +101,7 @@ builder.Services.AddHttpClient<IS3UploadService, S3UploadService>()
         client.Timeout = TimeSpan.FromSeconds(30);
     });
 
-builder.Services.AddSingleton<IImageCompressionService, ImageCompressionService>();
+builder.Services.AddSingleton<IImageCompressionService, ImageCompressionServiceNEW>();
 builder.Services.AddSingleton<IFileProcessorService, FileProcessorService>();
 builder.Services.AddSingleton<ProcessingControllerService>();
 builder.Services.AddSingleton<StatusUpdateNotifier>();

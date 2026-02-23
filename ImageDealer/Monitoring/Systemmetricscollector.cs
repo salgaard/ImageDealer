@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageDealer.Monitoring;
 
+#pragma warning disable CA1416
 public sealed class SystemMetricsCollector : IDisposable
 {
     private readonly ILogger<SystemMetricsCollector> _logger;

@@ -1,44 +1,22 @@
 ﻿using ImageDealer.Logging;
+using ImageMagick;
 using NetVips;
+using SkiaSharp;
 using System.Diagnostics;
 using System.Drawing;
-using ImageMagick;
-using SkiaSharp;
+using System.Drawing.Imaging;
 
 #pragma warning disable CA1416
 
 namespace ImageDealer.Services
 {
-    public interface IImageCompressionService
+
+    public sealed class ImageCompressionServiceOLD : IImageCompressionService, IDisposable
     {
-        Task<bool> CompressToJpegAsync(
-            string sourcePath,
-            string destinationPath,
-            int quality,
-            double[]? transparencyBackground,
-            CancellationToken cancellationToken);
-
-        Task<bool> CompressToJpegXLLossyAsync(
-            string sourcePath,
-            string destinationPath,
-            double distance,
-            int effort,
-            bool modular,
-            CancellationToken cancellationToken);
-
-        Task<bool> CompressToJpegXLLosslessAsync(
-            string sourcePath,
-            string destinationPath,
-            int effort,
-            CancellationToken cancellationToken);
-    }
-
-    public sealed class ImageCompressionService : IImageCompressionService, IDisposable
-    {
-        private readonly ILogger<ImageCompressionService> _logger;
+        private readonly ILogger<ImageCompressionServiceOLD> _logger;
         private bool _disposed;
 
-        public ImageCompressionService(ILogger<ImageCompressionService> logger)
+        public ImageCompressionServiceOLD(ILogger<ImageCompressionServiceOLD> logger)
         {
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
@@ -74,9 +52,12 @@ namespace ImageDealer.Services
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    var clampedQuality = Math.Clamp(quality, 1, 100);
+                    using var hybrid = TryLoadHybrid(sourcePath);
 
-                    using var image = LoadImage(sourcePath);
+                    using var fallbackImage = (hybrid == null) ? LoadImage(sourcePath) : null;
+
+                    var image = hybrid?.VipsImage ?? fallbackImage;
+                    if (image == null) return false;
 
                     cancellationToken.ThrowIfCancellationRequested();
 
@@ -92,10 +73,11 @@ namespace ImageDealer.Services
 
                     cancellationToken.ThrowIfCancellationRequested();
 
+                    var clampedQuality = Math.Clamp(quality, 1, 100);
                     processedImage.Jpegsave(destinationPath,
                         q: clampedQuality,
-                        subsampleMode: Enums.ForeignSubsample.Off,
-                        optimizeCoding: true,
+                        subsampleMode: Enums.ForeignSubsample.On,
+                        optimizeCoding: false,
                         keep: Enums.ForeignKeep.None,
                         interlace: false
                     );
@@ -134,12 +116,9 @@ namespace ImageDealer.Services
             {
                 var loader = NetVips.Image.FindLoad(sourcePath);
                 if (loader == null) return null;
-                return NetVips.Image.NewFromFile(sourcePath, access: Enums.Access.Sequential);
+                return NetVips.Image.NewFromFile(sourcePath, access: NetVips.Enums.Access.Sequential);
             }
-            catch
-            {
-                return null;
-            }
+            catch { return null; }
         }
 
         private static NetVips.Image? TryLoadWithSkia(string sourcePath)
@@ -149,97 +128,78 @@ namespace ImageDealer.Services
                 using var skBitmap = SKBitmap.Decode(sourcePath);
                 if (skBitmap == null) return null;
 
-                using var ms = new MemoryStream();
-                if (!skBitmap.Encode(ms, SKEncodedImageFormat.Png, 100))
-                    return null;
+                using var converted = skBitmap.Copy(SKColorType.Rgb888x);
+                if (converted == null) return null;
 
-                return NetVips.Image.NewFromBuffer(ms.ToArray());
+                var raw = NetVips.Image.NewFromMemory(
+                    converted.Pixels,
+                    converted.Width, converted.Height,
+                    bands: 4,
+                    format: NetVips.Enums.BandFormat.Uchar);
+
+                return raw.ExtractBand(0, n: 3);
             }
-            catch
-            {
-                return null;
-            }
-        }
-
-        private static NetVips.Image? TryLoadWithSystemDrawing(string sourcePath)
-        {
-            try
-            {
-                using var bitmap = new System.Drawing.Bitmap(sourcePath);
-                using var converted = new System.Drawing.Bitmap(
-                    bitmap.Width, bitmap.Height,
-                    System.Drawing.Imaging.PixelFormat.Format24bppRgb);
-
-                using (var g = System.Drawing.Graphics.FromImage(converted))
-                    g.DrawImage(bitmap, 0, 0);
-
-                var rect = new System.Drawing.Rectangle(0, 0, converted.Width, converted.Height);
-                var bmpData = converted.LockBits(
-                    rect,
-                    System.Drawing.Imaging.ImageLockMode.ReadOnly,
-                    System.Drawing.Imaging.PixelFormat.Format24bppRgb);
-                try
-                {
-                    int stride = Math.Abs(bmpData.Stride);
-                    int rowBytes = converted.Width * 3;
-                    byte[] pixels = new byte[rowBytes * converted.Height];
-
-                    for (int y = 0; y < converted.Height; y++)
-                    {
-                        System.Runtime.InteropServices.Marshal.Copy(
-                            IntPtr.Add(bmpData.Scan0, y * stride),
-                            pixels,
-                            y * rowBytes,
-                            rowBytes);
-                    }
-
-                    return NetVips.Image.NewFromMemory(
-                        pixels,
-                        converted.Width,
-                        converted.Height,
-                        bands: 3,
-                        format: Enums.BandFormat.Uchar);
-                }
-                finally
-                {
-                    converted.UnlockBits(bmpData);
-                }
-            }
-            catch
-            {
-                return null;
-            }
+            catch { return null; }
         }
 
         private static NetVips.Image LoadWithMagick(string sourcePath)
         {
             using var magickImage = new MagickImage(sourcePath);
             magickImage.ColorSpace = ColorSpace.sRGB;
-
-            // Use RGBA so NetVips sees the alpha channel and Flatten() can composite
-            // it correctly onto a background. A 3-band image would cause HasAlpha()
-            // to return false and silently discard transparency as undefined pixels.
             bool hasAlpha = magickImage.HasAlpha;
             var mapping = hasAlpha ? PixelMapping.RGBA : PixelMapping.RGB;
             int bands = hasAlpha ? 4 : 3;
-
             var pixels = magickImage.GetPixels().ToByteArray(mapping)
-                ?? throw new InvalidOperationException(
-                       $"Magick.NET returned null pixel data for: {sourcePath}");
+                ?? throw new InvalidOperationException("Magick returned null pixel data");
 
             return NetVips.Image.NewFromMemory(
                 pixels,
-                (int)magickImage.Width,
-                (int)magickImage.Height,
+                (int)magickImage.Width, (int)magickImage.Height,
                 bands: bands,
-                format: Enums.BandFormat.Uchar);
+                format: NetVips.Enums.BandFormat.Uchar);
         }
 
-        private static NetVips.Image LoadImage(string sourcePath) =>
-            TryLoadWithVips(sourcePath) ??
-            TryLoadWithSkia(sourcePath) ??
-            TryLoadWithSystemDrawing(sourcePath) ??
-            LoadWithMagick(sourcePath);
+        private static NetVips.Image LoadImage(string sourcePath)
+        {
+            if (!sourcePath.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase))
+            {
+                var vips = TryLoadWithVips(sourcePath);
+                if (vips != null) return vips;
+            }
+
+            return TryLoadWithSkia(sourcePath)
+                ?? LoadWithMagick(sourcePath);
+        }
+
+        private static HybridImageBuffer? TryLoadHybrid(string sourcePath)
+        {
+            Bitmap? bitmap = null;
+            try
+            {
+                bitmap = new Bitmap(sourcePath);
+                var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+
+                var bmpData = bitmap.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+
+                ulong size = (ulong)(Math.Abs(bmpData.Stride) * bitmap.Height);
+
+                var vipsImage = NetVips.Image.NewFromMemory(
+                    bmpData.Scan0, size, bitmap.Width, bitmap.Height,
+                    bands: 3, format: Enums.BandFormat.Uchar);
+
+                if (bmpData.Stride != bitmap.Width * 3)
+                {
+                    vipsImage = vipsImage.ExtractArea(0, 0, bitmap.Width, bitmap.Height);
+                }
+
+                return new HybridImageBuffer(bitmap, bmpData, vipsImage);
+            }
+            catch
+            {
+                bitmap?.Dispose();
+                return null;
+            }
+        }
 
         public async Task<bool> CompressToJpegXLLossyAsync(
             string sourcePath,
@@ -416,7 +376,6 @@ namespace ImageDealer.Services
             process.Start();
             return process;
         }
-
 
 
         public void Dispose()
