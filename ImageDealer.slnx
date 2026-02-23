@@ -4,7 +4,7 @@
     <File Path="README.md" />
   </Folder>
   <Folder Name="/Solution Items/Lectures/">
-    <File Path="../../../Downloads/compression_analysis_v2.md" />
+    <File Path="Lectures/compression_analysis_v2.md" />
     <File Path="Lectures/NamedPipes-StreamString-DeepDive.md" />
   </Folder>
   <Project Path="ImageDealer/ImageDealer.csproj" />
