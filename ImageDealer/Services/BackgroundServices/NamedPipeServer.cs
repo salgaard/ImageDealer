@@ -1,17 +1,20 @@
-﻿using System;
-using System.IO;
-using System.IO.Pipes;
-using System.Linq;
-using System.Text.Json;
-using System.Threading;
-using System.Threading.Channels;
-using System.Threading.Tasks;
+﻿using ImageDealer.Logging;
 using ImageDealer.Models;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Shared.Contracts.NamedPipe;
 using Shared.Contracts.Responses;
 using Shared.Serialization;
+using System;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
 
 namespace ImageDealer.Services.BackgroundServices;
 
@@ -21,17 +24,20 @@ public sealed class NamedPipeServer : BackgroundService
     private readonly ProcessingControllerService _processingController;
     private readonly ILogger<NamedPipeServer> _logger;
     private readonly StatusUpdateNotifier _statusNotifier;
+    private readonly FileLogger _defaultLogger;
 
     public NamedPipeServer(
         ImageDealerConfiguration options,
         ProcessingControllerService controller,
         ILogger<NamedPipeServer> logger,
-        StatusUpdateNotifier statusNotifier)
+        StatusUpdateNotifier statusNotifier,
+        [FromKeyedServices("default")] FileLogger defaultLogger)
     {
         _options = options;
         _processingController = controller;
         _logger = logger;
         _statusNotifier = statusNotifier;
+        _defaultLogger = defaultLogger;
     }
 
     public override Task StartAsync(CancellationToken ct)
@@ -50,20 +56,32 @@ public sealed class NamedPipeServer : BackgroundService
     {
         int failures = 0;
 
+        var pipeSecurity = new PipeSecurity();
+
+        pipeSecurity.AddAccessRule(new PipeAccessRule(
+            new SecurityIdentifier(WellKnownSidType.WorldSid, null),
+            PipeAccessRights.ReadWrite | PipeAccessRights.CreateNewInstance,
+            AccessControlType.Allow));
+
         while (!stoppingToken.IsCancellationRequested)
         {
-            using var pipe = new NamedPipeServerStream(
-                _options.NamedPipeName,
-                PipeDirection.InOut,
-                maxNumberOfServerInstances: 1,
-                PipeTransmissionMode.Byte,
-                PipeOptions.Asynchronous);
+            using var pipe = NamedPipeServerStreamAcl.Create(
+                    _options.NamedPipeName,
+                    PipeDirection.InOut,
+                    1, // maxNumberOfServerInstances
+                    PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous,
+                    0, // default inBufferSize
+                    0, // default outBufferSize
+                    pipeSecurity);
 
             try
             {
                 _logger.LogInformation("Waiting for client on pipe '{Name}'", _options.NamedPipeName);
+                _defaultLogger.Log($"Waiting for client on pipe {_options.NamedPipeName}", "INFO");
                 await pipe.WaitForConnectionAsync(stoppingToken).ConfigureAwait(false);
                 _logger.LogInformation("Client connected");
+                _defaultLogger.Log("Client connected to pipe server", "INFO");
 
                 failures = 0;
 

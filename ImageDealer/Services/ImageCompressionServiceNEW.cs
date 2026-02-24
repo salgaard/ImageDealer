@@ -9,7 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 
-#pragma warning disable CA1416 // Validate platform compatibility
+#pragma warning disable CA1416
 
 namespace ImageDealer.Services
 {
@@ -22,7 +22,7 @@ namespace ImageDealer.Services
         {
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
-            NetVips.NetVips.Concurrency = 1;
+            NetVips.NetVips.Concurrency = 2;
 
             NetVips.Log.SetLogHandler("VIPS", NetVips.Enums.LogLevelFlags.Warning, (domain, level, message) => { });
         }

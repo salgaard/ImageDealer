@@ -1,7 +1,8 @@
-﻿using ImageDealer.Models.Keycloak;
-using System.Text.Json;
+﻿using ImageDealer.Logging;
 using ImageDealer.Models;
+using ImageDealer.Models.Keycloak;
 using ImageDealer.Serialization;
+using System.Text.Json;
 
 namespace ImageDealer.Services
 {
@@ -16,15 +17,18 @@ namespace ImageDealer.Services
         private readonly HttpClient _httpClient;
         private readonly KeycloakConfiguration _options;
         private readonly ILogger<KeycloakService> _logger;
+        private readonly FileLogger _defaultLogger;
 
         public KeycloakService(
             HttpClient httpClient,
             KeycloakConfiguration options,
-            ILogger<KeycloakService> logger)
+            ILogger<KeycloakService> logger,
+            [FromKeyedServices("default")] FileLogger defaultLogger)
         {
             _httpClient = httpClient;
             _options = options;
             _logger = logger;
+            _defaultLogger = defaultLogger;
         }
 
         public async Task<TokenResponse> AuthenticateAsync(
@@ -52,6 +56,7 @@ namespace ImageDealer.Services
                     var errorContent = await response.Content.ReadAsStringAsync(cancellationToken);
                     _logger.LogError("Keycloak authentication failed: {StatusCode} - {Error}",
                         response.StatusCode, errorContent);
+                    _defaultLogger.Log("Keycloak authentication failed", "ERROR");
                     throw new HttpRequestException(
                         $"Authentication failed: {response.StatusCode}");
                 }
@@ -61,14 +66,17 @@ namespace ImageDealer.Services
 
                 if (token == null || string.IsNullOrEmpty(token.AccessToken))
                 {
+                    _defaultLogger.Log("Invalid token received from Keycloak", "ERROR");
                     throw new InvalidOperationException("Invalid token received from Keycloak");
                 }
 
+                _defaultLogger.Log("User authenticated successfully", "SUCCESS");
                 _logger.LogInformation("User {Username} authenticated successfully", username);
                 return token;
             }
             catch(Exception ex)
             {
+                _defaultLogger.Log($"An error occurred during authentication for user {ex.Message}", "ERROR");
                 _logger.LogError(ex, "An error occurred during authentication for user {Username}", username);
                 throw;
             }

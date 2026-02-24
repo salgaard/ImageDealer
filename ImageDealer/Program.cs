@@ -28,10 +28,12 @@ builder.Services.Configure<HostOptions>(options =>
 });
 
 // Persistent Performance Logging
-builder.Services.AddKeyedSingleton("compression", new FileLogger("logs/compression.log"));
-builder.Services.AddKeyedSingleton("compression_algorithm_performance", new FileLogger("logs/compression_algorithm_performance.log"));
-builder.Services.AddKeyedSingleton("upload", new FileLogger("logs/upload.log"));
-builder.Services.AddKeyedSingleton("metrics", new FileLogger("logs/system_metrics.log"));
+var baseDir = AppContext.BaseDirectory;
+builder.Services.AddKeyedSingleton("compression", new FileLogger(Path.Combine(baseDir, "logs/compression.log")));
+builder.Services.AddKeyedSingleton("compression_algorithm_performance", new FileLogger(Path.Combine(baseDir, "logs/compression_algorithm_performance.log")));
+builder.Services.AddKeyedSingleton("upload", new FileLogger(Path.Combine(baseDir, "logs/upload.log")));
+builder.Services.AddKeyedSingleton("metrics", new FileLogger(Path.Combine(baseDir, "logs/system_metrics.log")));
+builder.Services.AddKeyedSingleton("default", new FileLogger(Path.Combine(baseDir, "logs/default.log")));
 
 // Configurations
 builder.Services.Configure<TestingConfiguration>(
@@ -39,7 +41,7 @@ builder.Services.Configure<TestingConfiguration>(
 builder.Services.AddSingleton(sp =>
     sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<TestingConfiguration>>().Value);
 
-var secrets = KeycloakSecretsLoader.Load(builder.Configuration["KeycloakSecretsFilePath"]!);
+var secrets = KeycloakSecretsLoader.Load(Path.Combine(baseDir, builder.Configuration["KeycloakSecretsFilePath"]!));
 builder.Services.Configure<KeycloakConfiguration>(configuration =>
 {
     builder.Configuration.GetSection(KeycloakConfiguration.SectionName).Bind(configuration);
@@ -120,4 +122,7 @@ var host = builder.Build();
 
 Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
 
+var logger = host.Services.GetRequiredKeyedService<FileLogger>("default");
+logger.Log("Started Application Successfully", "INFO");
+logger.Log(System.Security.Principal.WindowsIdentity.GetCurrent().Name, "INFO");
 host.Run();
