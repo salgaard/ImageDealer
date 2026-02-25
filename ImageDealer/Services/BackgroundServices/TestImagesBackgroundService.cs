@@ -1,4 +1,5 @@
 ﻿using ImageDealer.Models;
+using System.Diagnostics;
 
 namespace ImageDealer.Services.BackgroundServices
 {
@@ -29,30 +30,38 @@ namespace ImageDealer.Services.BackgroundServices
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
             int index = 0;
+            Stopwatch stopwatch = new Stopwatch();
 
             while (!stoppingToken.IsCancellationRequested)
             {
                 try
                 {
+                    stopwatch.Restart();
                     await _processingController.WaitForAutoEnabledAsync(stoppingToken);
 
                     if (_testImagesExist)
                     {
-                        if (index >= _testImages.Count) index = 0;
-                        var batch = _testImages.Skip(index).Take(_testingConfiguration.BatchSize).ToList();
+                        var batch = new List<FileInfo>();
+                        for (int i = 0; i < _testingConfiguration.BatchSize; i++)
+                        {
+                            batch.Add(_testImages[index]);
+                            index = (index + 1) % _testImages.Count;
+                        }
+
                         CopyToIncoming(batch);
-                        index = (index + _testingConfiguration.BatchSize) % _testImages.Count;
                     }
 
-                    await Task.Delay(TimeSpan.FromSeconds(_testingConfiguration.TestIntervalSeconds), stoppingToken);
+                    var delay = TimeSpan.FromSeconds(_testingConfiguration.TestIntervalSeconds) - stopwatch.Elapsed;
+                    if (delay > TimeSpan.Zero)
+                    {
+                        await Task.Delay(delay, stoppingToken);
+                    }
                 }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
+                catch (OperationCanceledException) { break; }
                 catch (Exception ex)
                 {
                     _logger.LogError(ex, "Error in Test Images Background Service");
+                    await Task.Delay(1000, stoppingToken);
                 }
             }
         }

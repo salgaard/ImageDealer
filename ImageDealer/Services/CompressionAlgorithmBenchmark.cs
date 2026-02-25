@@ -1,7 +1,5 @@
 ﻿using ImageDealer.Logging;
-using ImageMagick;
 using NetVips;
-using SkiaSharp;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -25,10 +23,10 @@ public sealed class CompressionAlgorithmBenchmark
     private static readonly (string Name, Func<string, IImageWrapper?> Loader)[] Algorithms =
     [
         ("Vips",                  TryLoadWithVips),
-        ("Skia",                  TryLoadWithSkia),
+        //("Skia",                  TryLoadWithSkia),
         ("SystemDrawing-Copy",    TryLoadWithSystemDrawingOld), // Your old method
         ("SystemDrawing-Hybrid",  TryLoadHybrid),               // The Zero-Copy method
-        ("Magick",                TryLoadWithMagick)
+        //("Magick",                TryLoadWithMagick)
     ];
 
     public CompressionAlgorithmBenchmark(
@@ -238,50 +236,50 @@ public sealed class CompressionAlgorithmBenchmark
         catch { return null; }
     }
 
-    private static IImageWrapper? TryLoadWithSkia(string sourcePath)
-    {
-        try
-        {
-            using var skBitmap = SKBitmap.Decode(sourcePath);
-            if (skBitmap == null) return null;
+    //private static IImageWrapper? TryLoadWithSkia(string sourcePath)
+    //{
+    //    try
+    //    {
+    //        using var skBitmap = SKBitmap.Decode(sourcePath);
+    //        if (skBitmap == null) return null;
 
-            using var converted = skBitmap.Copy(SKColorType.Rgb888x);
-            if (converted == null) return null;
+    //        using var converted = skBitmap.Copy(SKColorType.Rgb888x);
+    //        if (converted == null) return null;
 
-            var raw = NetVips.Image.NewFromMemory(
-                converted.Pixels,
-                converted.Width, converted.Height,
-                bands: 4,
-                format: NetVips.Enums.BandFormat.Uchar);
+    //        var raw = NetVips.Image.NewFromMemory(
+    //            converted.Pixels,
+    //            converted.Width, converted.Height,
+    //            bands: 4,
+    //            format: NetVips.Enums.BandFormat.Uchar);
 
-            var finalImg = raw.ExtractBand(0, n: 3);
-            return new SimpleImageWrapper(finalImg);
-        }
-        catch { return null; }
-    }
+    //        var finalImg = raw.ExtractBand(0, n: 3);
+    //        return new SimpleImageWrapper(finalImg);
+    //    }
+    //    catch { return null; }
+    //}
 
-    private static IImageWrapper? TryLoadWithMagick(string sourcePath)
-    {
-        try
-        {
-            using var magickImage = new MagickImage(sourcePath);
-            magickImage.ColorSpace = ColorSpace.sRGB;
-            bool hasAlpha = magickImage.HasAlpha;
-            var mapping = hasAlpha ? PixelMapping.RGBA : PixelMapping.RGB;
-            int bands = hasAlpha ? 4 : 3;
-            var pixels = magickImage.GetPixels().ToByteArray(mapping)
-                ?? throw new InvalidOperationException("Magick returned null pixel data");
+    //private static IImageWrapper? TryLoadWithMagick(string sourcePath)
+    //{
+    //    try
+    //    {
+    //        using var magickImage = new MagickImage(sourcePath);
+    //        magickImage.ColorSpace = ColorSpace.sRGB;
+    //        bool hasAlpha = magickImage.HasAlpha;
+    //        var mapping = hasAlpha ? PixelMapping.RGBA : PixelMapping.RGB;
+    //        int bands = hasAlpha ? 4 : 3;
+    //        var pixels = magickImage.GetPixels().ToByteArray(mapping)
+    //            ?? throw new InvalidOperationException("Magick returned null pixel data");
 
-            var img = NetVips.Image.NewFromMemory(
-                pixels,
-                (int)magickImage.Width, (int)magickImage.Height,
-                bands: bands,
-                format: NetVips.Enums.BandFormat.Uchar);
+    //        var img = NetVips.Image.NewFromMemory(
+    //            pixels,
+    //            (int)magickImage.Width, (int)magickImage.Height,
+    //            bands: bands,
+    //            format: NetVips.Enums.BandFormat.Uchar);
 
-            return new SimpleImageWrapper(img);
-        }
-        catch { return null; }
-    }
+    //        return new SimpleImageWrapper(img);
+    //    }
+    //    catch { return null; }
+    //}
 
     // -------------------------------------------------------------------------
     // Interfaces & Wrappers

@@ -18,6 +18,7 @@ using System.Threading.Tasks;
 
 namespace ImageDealer.Services.BackgroundServices;
 
+#pragma warning disable CA1416
 public sealed class NamedPipeServer : BackgroundService
 {
     private readonly ImageDealerConfiguration _options;

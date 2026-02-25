@@ -22,7 +22,7 @@ namespace ImageDealer.Services
         {
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
-            NetVips.NetVips.Concurrency = 2;
+            NetVips.NetVips.Concurrency = 1;
 
             NetVips.Log.SetLogHandler("VIPS", NetVips.Enums.LogLevelFlags.Warning, (domain, level, message) => { });
         }
