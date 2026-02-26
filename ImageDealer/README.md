@@ -6,12 +6,13 @@ This repository handles the production deployment for the **ImageDealer Service*
 
 ## 🏗 Build & Preparation (Local PC)
 
-1.  **Open Terminal** in the root solution directory: `C:\Users\user\source\repos\ImageDealer`
-2.  **Run the Publish command**:
+1.  **Configuration**: Correct any necessary configuration settings in the `appsettings.json` file (e.g., Keycloak URL and API URL) before deployment.
+2.  **Open Terminal** in the root solution directory: `C:\Users\user\source\repos\ImageDealer`
+3.  **Run the Publish command**:
     ```powershell
     dotnet publish .\ImageDealer\ImageDealer.csproj -c Release
     ```
-3.  **Locate the Output**: The compiled files will be in:
+4.  **Locate the Output**: The compiled files will be in:
     `...\ImageDealer\bin\Release\net10.0\publish\`
 
 ---

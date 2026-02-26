@@ -1,6 +1,8 @@
 ## Production Deployment (Currently only for testing purposes still, using the testing pc at office)
 *(Refer to .../ImageDealer/ImageDealer/README.md and .../ImageDealer/ImageDealerUI/README.md for deployment instructions of the Worker Service and the UI respectively.)*
 
+Keycloak, S3UrlAPI, PostgreSQL and Hasura should be running and accessible with correct configuration in ImageDealer Service for the ImageDealer service to work properly.
+
 ---
 
 # Image Management System
