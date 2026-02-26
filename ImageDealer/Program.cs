@@ -20,7 +20,7 @@ var builder = Host.CreateApplicationBuilder(args);
 // Windows Service configuration
 builder.Services.AddWindowsService(options =>
 {
-    options.ServiceName = "ImageDealer Service";
+    options.ServiceName = "ImageDealer";
 });
 builder.Services.Configure<HostOptions>(options =>
 {
@@ -122,7 +122,4 @@ var host = builder.Build();
 
 Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
 
-var logger = host.Services.GetRequiredKeyedService<FileLogger>("default");
-logger.Log("Started Application Successfully", "INFO");
-logger.Log(System.Security.Principal.WindowsIdentity.GetCurrent().Name, "INFO");
 host.Run();

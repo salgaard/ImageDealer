@@ -93,7 +93,7 @@ namespace ImageDealer.Services
                 while (nextBatch.Any() && _processingController.IsAutoEnabled && !stoppingToken.IsCancellationRequested)
                 {
                     await _fileProcessor.UploadBatchForTestingAsync(nextBatch, stoppingToken);
-                    _statusNotifier.RequestStatusUpdateIfNeeded();
+                    _statusNotifier.RequestStatusUpdate();
 
                     nextBatch = _fileProcessor.GetNextBatch(_options.UploadBatchSize, _options.UploadableFolder);
                 }

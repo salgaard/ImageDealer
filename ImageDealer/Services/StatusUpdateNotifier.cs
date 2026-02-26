@@ -32,14 +32,14 @@ namespace ImageDealer.Services
         {
             var now = DateTime.UtcNow;
             var lastStatusUpdate = now - _lastStatusUpdate;
-            if (lastStatusUpdate > TimeSpan.FromSeconds(0.1))
+            if (lastStatusUpdate > TimeSpan.FromSeconds(1))
             {
                 RequestStatusUpdate();
                 _lastStatusUpdate = now;
             }
         }
 
-        private void RequestStatusUpdate()
+        public void RequestStatusUpdate()
         {
             EventHandler<StatusUpdateEventArgs>? handler;
             lock (_lock)

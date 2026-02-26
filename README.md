@@ -1,5 +1,7 @@
-# CURRENTLY ONLY FOR TESTING PURPOSES, NOT FINAL README
-# ONLY LOCAL DEVELOPMENT INSTRUCTIONS, NOT DEPLOYMENT INSTRUCTIONS
+## Production Deployment (Currently only for testing purposes still, using the testing pc at office)
+*(Refer to .../ImageDealer/ImageDealer/README.md and .../ImageDealer/ImageDealerUI/README.md for deployment instructions of the Worker Service and the UI respectively.)*
+
+---
 
 # Image Management System
 
