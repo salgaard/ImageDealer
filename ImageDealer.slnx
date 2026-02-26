@@ -9,6 +9,9 @@
     <File Path="Lectures/compression_analysis_v4.md" />
     <File Path="Lectures/compression_analysis_v5.md" />
     <File Path="Lectures/compression_analysis_v6.md" />
+    <File Path="Lectures/compression_analysis_v7.md" />
+    <File Path="Lectures/compression_analysis_v8.md" />
+    <File Path="Lectures/compression_analysis_v9.md" />
     <File Path="Lectures/NamedPipes-StreamString-DeepDive.md" />
   </Folder>
   <Project Path="ImageDealer/ImageDealer.csproj" />
