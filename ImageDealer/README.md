@@ -22,7 +22,7 @@ This repository handles the production deployment for the **ImageDealer Service*
     * Copy the **contents** of the `publish` folder mentioned above to:
       `C:\TriVision\ImageDealer\Service\`
     * Copy the **`deploy_script.ps1`** from your `C:\Users\user\source\repos\ImageDealer\scripts` folder to the target PC (this file is not part of the publish output).
-2.  **Administrative Rights**: The script must be run as an Administrator.
+2.  **keycloak_secrets.txt**: Ensure this file is also present/created on the target machine with valid username and password in the `C:\Trivision\ImageDealer` folder.
 3.  **Internet Connection**: Required to download the .NET 10 Desktop Runtime.
 
 ---
