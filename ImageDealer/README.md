@@ -70,3 +70,12 @@ Use these commands in an Admin PowerShell for manual control:
 The **ImageDealerUI** is a separate, optional component. If needed, publish it separately and place it in:
 `C:\TriVision\ImageDealer\UI\`
 *(Note: The deployment script already installs the Desktop Runtime required for the UI to run.)*
+
+---
+
+## 📁 Recommended Directory Structure
+
+```text
+C:\TriVision\ImageDealer\
+├── Service\          <-- (ImageDealer Service)
+└── UI\    <-- (This Application)

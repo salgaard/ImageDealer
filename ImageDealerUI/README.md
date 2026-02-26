@@ -44,19 +44,9 @@ Unlike the Service, the UI is a standard desktop application.
 
 ---
 
-## 🛠 Troubleshooting
+## 📁 Recommended Directory Structure
 
-| Issue | Solution |
-| :--- | :--- |
-| **App won't launch** | Ensure **.NET 10 Desktop Runtime** is installed. |
-| **Service Status: Unknown** | Ensure the **ImageDealer Service** is installed and running. |
-| **Permission Errors** | Ensure the user has "Read" access to the `ImageDealerUI` folder. |
-
----
-
-## 📁 Directory Structure
-To ensure the UI can find the service configurations (if shared), the following structure is recommended:
 ```text
-C:\Program Files\TriVision\ImageDealer\
+C:\TriVision\ImageDealer\
 ├── Service\          <-- (ImageDealer Service)
-└── ImageDealerUI\    <-- (This Application)
+└── UI\    <-- (This Application)
