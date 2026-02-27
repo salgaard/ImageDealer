@@ -38,4 +38,4 @@ jobs:
 
       # Step 6: Push to NuGet.org
       - name: Push to NuGet.org
-        run: dotnet nuget push "nupkg/*.nupkg" --api-key ${{ secrets.IMAGEDEALER_SHARED_NUGET_PUSH_API_KEY }} --source https://api.nuget.org/v3/index.json
+        run: dotnet nuget push "nupkg/*.nupkg" --api-key ${{ secrets.IMAGEDEALER_SHARED_NUGET_PUSH_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate
