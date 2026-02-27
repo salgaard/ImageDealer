@@ -1,5 +1,5 @@
 ## Production Deployment (Currently only for testing purposes still, using the testing pc at office)
-*(Refer to .../ImageDealer/ImageDealer/README.md and .../ImageDealer/ImageDealerUI/README.md for deployment instructions of the Worker Service and the UI respectively.)*
+*(Refer to [Service README.md](https://github.com/trivision-christian/ImageDealer/blob/main/ImageDealer/README.md) and [UI README.md](https://github.com/trivision-christian/ImageDealer/blob/main/ImageDealerUI/README.md) for deployment instructions of the Worker Service and the UI respectively.)*
 
 Keycloak, S3UrlAPI, PostgreSQL and Hasura should be running and accessible with correct configuration in ImageDealer Service for the ImageDealer service to work properly.
 
