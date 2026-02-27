@@ -1,9 +1,20 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-  </PropertyGroup>
+	<PropertyGroup>
+		<TargetFramework>net10.0</TargetFramework>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>enable</Nullable>
+
+		<PackageId>ImageDealer-Shared-Library</PackageId>
+		<Version>1.0.0</Version>
+		<Authors>Christian Salgård Svinding</Authors>
+		<Company>TriVision</Company>
+		<Description>Shared C# class library for ImageDealer.</Description>
+		<PackageTags>shared;library;csharp;imagedealer</PackageTags>
+
+		<GeneratePackageOnBuild>true</GeneratePackageOnBuild>
+
+		<ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+	</PropertyGroup>
 
 </Project>

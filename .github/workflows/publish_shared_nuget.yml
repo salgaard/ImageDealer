@@ -1,0 +1,43 @@
+name: Publish Shared NuGet
+
+# Trigger manually
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'NuGet package version (e.g., 1.0.0)'
+        required: true
+        default: '1.0.0'
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+
+    steps:
+      # Step 1: Checkout the repo
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      # Step 2: Setup .NET
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v3
+        with:
+          dotnet-version: 10.0.x
+
+      # Step 3: Restore dependencies
+      - name: Restore dependencies
+        run: dotnet restore Shared/Shared.csproj
+
+      # Step 4: Build Shared project
+      - name: Build Shared project
+        run: dotnet build Shared/Shared.csproj --configuration Release --no-restore
+
+      # Step 5: Pack the Shared project
+      - name: Pack Shared project
+        run: dotnet pack Shared/Shared.csproj --configuration Release --no-build -o ./nupkg /p:Version=${{ github.event.inputs.version }}
+
+      # Step 6: Push to NuGet.org
+      - name: Push to NuGet.org
+        run: dotnet nuget push "nupkg/*.nupkg" \
+          --api-key ${{ secrets.IMAGEDEALER_SHARED_NUGET_PUSH_API_KEY }} \
+          --source https://api.nuget.org/v3/index.json

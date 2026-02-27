@@ -3,6 +3,10 @@
     <File Path=".gitignore" />
     <File Path="README.md" />
   </Folder>
+  <Folder Name="/Solution Items/.github/" />
+  <Folder Name="/Solution Items/.github/workflows/">
+    <File Path=".github/workflows/publish_shared_nuget.yml" />
+  </Folder>
   <Folder Name="/Solution Items/Lectures/">
     <File Path="Lectures/compression_analysis_v2.md" />
     <File Path="Lectures/compression_analysis_v3.md" />
