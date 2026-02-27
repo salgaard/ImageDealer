@@ -28,7 +28,7 @@ builder.Services.Configure<HostOptions>(options =>
 });
 
 // Persistent Performance Logging
-var baseDir = AppContext.BaseDirectory;
+string baseDir = !builder.Environment.IsDevelopment() ? AppContext.BaseDirectory : "";
 builder.Services.AddKeyedSingleton("compression", new FileLogger(Path.Combine(baseDir, "logs/compression.log")));
 builder.Services.AddKeyedSingleton("compression_algorithm_performance", new FileLogger(Path.Combine(baseDir, "logs/compression_algorithm_performance.log")));
 builder.Services.AddKeyedSingleton("upload", new FileLogger(Path.Combine(baseDir, "logs/upload.log")));
