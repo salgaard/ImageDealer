@@ -24,6 +24,5 @@
   </Folder>
   <Project Path="ImageDealer/ImageDealer.csproj" />
   <Project Path="ImageDealerUI/ImageDealerUI.csproj" Id="3c1cc34c-9776-46ff-aae2-c8acbe9e69ea" />
-  <Project Path="S3UrlServer/S3UrlServer.csproj" Id="7c1a5cc2-2ac9-4251-86a8-99c997d7ef29" />
   <Project Path="Shared/Shared.csproj" Id="15f8d66a-9794-47d5-a8b7-8df90b7fd061" />
 </Solution>
