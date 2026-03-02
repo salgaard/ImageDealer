@@ -62,15 +62,13 @@ public partial class MainWindow : Window
         catch (TimeoutException)
         {
             StatusText.Text = "Error: Server is not responding (timeout)";
+            button.IsEnabled = true;
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error executing command '{Command}'", command);
             StatusText.Text = $"Error: {ex.Message}";
-        }
-        finally
-        {
             button.IsEnabled = true;
         }
     }

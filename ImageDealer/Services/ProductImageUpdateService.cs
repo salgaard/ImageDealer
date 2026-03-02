@@ -1,4 +1,4 @@
-﻿using ImageDealer.Models;
+using ImageDealer.Models;
 using Shared.Contracts.Requests;
 using Shared.Serialization;
 using System.Net.Http.Json;
@@ -8,7 +8,7 @@ namespace ImageDealer.Services
 {
     public interface IProductImageUpdateService
     {
-        Task<bool> UpdateProductImagesAsync(string s3Key, CancellationToken cancellationToken);
+        Task<bool> UpdateProductImagesBatchAsync(List<string> s3Keys, CancellationToken cancellationToken);
     }
 
     public sealed class ProductImageUpdateService : IProductImageUpdateService
@@ -22,13 +22,13 @@ namespace ImageDealer.Services
             _logger = logger;
         }
 
-        public async Task<bool> UpdateProductImagesAsync(string s3Key, CancellationToken cancellationToken)
+        public async Task<bool> UpdateProductImagesBatchAsync(List<string> s3Keys, CancellationToken cancellationToken)
         {
             try
             {
                 var request = new UpdateProductImagesRequest
                 {
-                    Images = new List<string> { s3Key }
+                    Images = s3Keys
                 };
 
                 var response = await _httpClient.PostAsJsonAsync(
@@ -80,7 +80,7 @@ namespace ImageDealer.Services
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error updating product for S3 key: {S3Key}", s3Key);
+                _logger.LogError(ex, "Error updating product images for {Count} keys", s3Keys.Count);
                 return false;
             }
         }

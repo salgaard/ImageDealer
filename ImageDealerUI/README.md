@@ -1,52 +1,117 @@
 # ImageDealer UI (WPF)
 
-This repository contains the Graphical User Interface (GUI) for the **ImageDealer** system. The UI allows users to monitor service status and start and stop image processing.
+The graphical user interface for the **ImageDealer** system. Connects to the local ImageDealer Windows Service via named pipes to provide real-time status monitoring and processing control.
+
+The UI runs on the same machine as the ImageDealer service -- whether that's a local development machine or a production vision computer.
 
 ---
 
-## 🏗 Build & Preparation (Local PC)
+## Features
 
-1.  **Open Terminal** in the root solution directory: `C:\Users\user\source\repos\ImageDealer`
-2.  **Run the Publish command**:
+- **Real-time Monitoring**: Live view of files across all processing stages (Incoming, Processing, Uploadable, Failed)
+- **Auto-processing Control**: Start and stop automatic image processing via dedicated buttons
+- **Push Updates**: Receives live status pushes from the service without polling
+- **Manual Refresh**: On-demand status fetch
+- **Automatic Reconnection**: Reconnects to the service with exponential backoff (up to 30s) if the connection drops
+
+---
+
+## Build & Publish
+
+1. **Open a terminal** in the root solution directory.
+
+2. **Publish**:
     ```powershell
     dotnet publish .\ImageDealerUI\ImageDealerUI.csproj -c Release
     ```
-3.  **Locate the Output**: The compiled files will be in:
+
+3. **Output location**:
     `...\ImageDealerUI\bin\Release\net10.0-windows\publish\`
 
 ---
 
-## 📁 Installation (Target/Production PC)
+## Production Installation
 
-### 1. Manual File Placement
-Copy the contents of the UI `publish` folder to the following directory:
+### 1. Copy Files
+Copy the contents of the UI `publish` folder to:
 `C:\TriVision\ImageDealer\UI\`
 
 ### 2. Dependencies
-* **.NET 10 Desktop Runtime**: This must be installed for the UI to launch. 
-    * *Note: If you have already run the `deploy_script.ps1` for the Service, this is already installed. refer to `C:\Users\user\source\repos\ImageDealer\ImageDealer\README.md` for instructions.*
+* **.NET 10 Desktop Runtime** must be installed.
+    * *If you have already run the `deploy_script.ps1` for the Service, the runtime is already installed. See the [Service README.md](https://github.com/trivision-christian/ImageDealer/blob/main/ImageDealer/README.md).*
+
+### 3. Prerequisites
+* The **ImageDealer Service** must be running and listening on the configured named pipe (default: `ImageDealerPipe`).
 
 ---
 
-## 🚀 How to Run
+## How to Run
 
-Unlike the Service, the UI is a standard desktop application.
+The UI is a standard desktop application (not a Windows Service).
 
-1.  Navigate to `C:\TriVision\ImageDealer\UI\`
-2.  Double-click **`ImageDealerUI.exe`**.
-3.  **Optional**: Right-click `ImageDealerUI.exe` -> *Send to* -> *Desktop (create shortcut)* for easier access.
-
----
-
-## 🔍 Key Features
-* **Real-time Monitoring**: Connects to the local `ImageDealer` service to display live status.
-* **Control**: Start or stop the processing of images.
+1. Navigate to `C:\TriVision\ImageDealer\UI\`
+2. Double-click **`ImageDealerUI.exe`**
+3. **Optional**: Right-click `ImageDealerUI.exe` -> *Send to* -> *Desktop (create shortcut)* for easier access
 
 ---
 
-## 📁 Recommended Directory Structure
+## UI Layout
+
+| Area | Description |
+|------|-------------|
+| **Top Bar** | Refresh, Start Auto, Stop Auto buttons + status text |
+| **Incoming** | Files waiting to be processed |
+| **Processing** | Files currently being compressed |
+| **Uploadable** | Compressed files ready for S3 upload |
+| **Failed** | Files that failed compression or upload |
+
+The Start/Stop Auto buttons toggle based on the current `AutoEnabled` state reported by the service.
+
+---
+
+## Architecture
+
+### Communication
+
+The UI communicates with the ImageDealer service over **named pipes** using a JSON-based protocol:
+
+| Message Type | Direction | Description |
+|-------------|-----------|-------------|
+| **Request** | UI -> Service | Commands: `status`, `start-auto`, `stop-auto` |
+| **Response** | Service -> UI | Reply to a specific request |
+| **Push** | Service -> UI | Unsolicited live status updates |
+
+Messages use the `PipeMessage` format from the shared library with `Id`, `Type`, and `Payload` fields, transported via length-prefixed strings over `NamedPipeClientStream`.
+
+### Dependencies
+
+| Package | Purpose |
+|---------|---------|
+| `ImageDealer-Shared-Library` | Shared contracts (`StatusResponse`, `PipeMessage`, `PipeProtocol`, serialization) |
+| `Microsoft.Extensions.Hosting` | Host builder, DI, configuration, logging |
+| `Microsoft.Extensions.Logging` | Logging infrastructure |
+
+---
+
+## Configuration
+
+The UI reads from `appsettings.json` (bundled with the application):
+
+### `NamedPipeOptions`
+
+| Setting | Description | Default |
+|---------|-------------|---------|
+| `Name` | Named pipe name (must match the service's `NamedPipeName`) | `ImageDealerPipe` |
+| `ConnectTimeoutMs` | Connection timeout in milliseconds | `2000` |
+| `NamedPipeAuthToken` | Optional authentication token | *(empty)* |
+| `UsePersistentConnection` | Keep the pipe connection alive | `true` |
+
+---
+
+## Recommended Directory Structure
 
 ```text
 C:\TriVision\ImageDealer\
-├── Service\          <-- (ImageDealer Service)
-└── UI\    <-- (This Application)
+├── Service\          <-- ImageDealer Windows Service
+└── UI\               <-- This Application
+```

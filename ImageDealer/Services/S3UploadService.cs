@@ -57,8 +57,8 @@ namespace ImageDealer.Services
                     }
                 }
 
+                content.Add(new StringContent("image/jpeg"), "Content-Type");
                 var fileContent = new StreamContent(fileStream);
-                fileContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/jpeg");
                 content.Add(fileContent, "file", fileName);
 
                 var response = await _httpClient.PostAsync(presignedPost.Url, content, cancellationToken);

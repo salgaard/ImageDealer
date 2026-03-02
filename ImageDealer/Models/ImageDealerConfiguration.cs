@@ -22,5 +22,10 @@ namespace ImageDealer.Models
         public string NamedPipeName { get; set; } = string.Empty;
         public int CompressionBatchDelayMs { get; set; }
         public int MetricsSampleIntervalSeconds { get; set; }
+        public int ProductUpdateBatchSize { get; set; } = 50;
+        public int ProductUpdateFlushIntervalMs { get; set; } = 5000;
+        public int ProductUpdateMaxRetries { get; set; } = 3;
+        public int ProductUpdateRetryBaseDelayMs { get; set; } = 2000;
+        public bool EnablePerformanceLogging { get; set; } = true;
     }
 }

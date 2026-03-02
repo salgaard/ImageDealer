@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Threading;
@@ -15,14 +15,20 @@ namespace ImageDealer.Logging
         private const long MaxFileSizeBytes = 50L * 1024 * 1024;
 
         private readonly string _baseLogPath;
-        private readonly BlockingCollection<string> _queue;
-        private readonly Task _writeTask;
+        private readonly BlockingCollection<string>? _queue;
+        private readonly Task? _writeTask;
         private volatile bool _disposed;
         private long _droppedCount;
 
-        public FileLogger(string path)
+        public bool Enabled { get; }
+
+        public FileLogger(string path, bool enabled = true)
         {
             _baseLogPath = path ?? throw new ArgumentNullException(nameof(path));
+            Enabled = enabled;
+
+            if (!enabled)
+                return;
 
             EnsureDirectory(path);
 
@@ -36,11 +42,11 @@ namespace ImageDealer.Logging
 
         public void Log(string message, string tag = "PERF")
         {
-            if (_disposed) return;
+            if (!Enabled || _disposed) return;
 
             var line = $"{DateTime.UtcNow:O} [{tag,-9}] {message}";
 
-            if (!_queue.TryAdd(line))
+            if (!_queue!.TryAdd(line))
                 Interlocked.Increment(ref _droppedCount);
         }
 
@@ -166,7 +172,7 @@ namespace ImageDealer.Logging
 
                 try
                 {
-                    foreach (var line in _queue.GetConsumingEnumerable())
+                    foreach (var line in _queue!.GetConsumingEnumerable())
                     {
                         var now = DateTime.UtcNow;
                         if (now.Date != today || new FileInfo(currentPath).Length >= MaxFileSizeBytes)
@@ -240,9 +246,11 @@ namespace ImageDealer.Logging
             if (_disposed) return;
             _disposed = true;
 
-            _queue.CompleteAdding();
+            if (!Enabled) return;
 
-            try { _writeTask.Wait(TimeSpan.FromSeconds(5)); }
+            _queue!.CompleteAdding();
+
+            try { _writeTask!.Wait(TimeSpan.FromSeconds(5)); }
             catch { /* best effort */ }
             finally { _queue.Dispose(); }
         }

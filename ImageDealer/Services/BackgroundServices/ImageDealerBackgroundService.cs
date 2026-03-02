@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -92,7 +92,7 @@ namespace ImageDealer.Services
                 var nextBatch = _fileProcessor.GetNextBatch(_options.CompressionBatchSize, _options.IncomingFolder);
                 while (nextBatch.Any() && _processingController.IsAutoEnabled && !stoppingToken.IsCancellationRequested)
                 {
-                    await _fileProcessor.ProcessBatchForTestingWithoutUploadAsync(nextBatch, stoppingToken);
+                    await _fileProcessor.CompressBatchAsync(nextBatch, stoppingToken);
                     _statusNotifier.RequestStatusUpdateIfNeeded();
 
                     if (_options.CompressionBatchDelayMs > 0)

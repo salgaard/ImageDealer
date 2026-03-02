@@ -29,11 +29,12 @@ builder.Services.Configure<HostOptions>(options =>
 
 // Persistent Performance Logging
 string baseDir = !builder.Environment.IsDevelopment() ? AppContext.BaseDirectory : "";
-builder.Services.AddKeyedSingleton("compression", new FileLogger(Path.Combine(baseDir, "logs/compression.log")));
-builder.Services.AddKeyedSingleton("compression_algorithm_performance", new FileLogger(Path.Combine(baseDir, "logs/compression_algorithm_performance.log")));
-builder.Services.AddKeyedSingleton("upload", new FileLogger(Path.Combine(baseDir, "logs/upload.log")));
-builder.Services.AddKeyedSingleton("metrics", new FileLogger(Path.Combine(baseDir, "logs/system_metrics.log")));
-builder.Services.AddKeyedSingleton("default", new FileLogger(Path.Combine(baseDir, "logs/default.log")));
+bool perfLogging = builder.Configuration.GetValue("ImageDealer:EnablePerformanceLogging", true);
+builder.Services.AddKeyedSingleton("compression", new FileLogger(Path.Combine(baseDir, "logs/compression.log"), perfLogging));
+builder.Services.AddKeyedSingleton("compression_algorithm_performance", new FileLogger(Path.Combine(baseDir, "logs/compression_algorithm_performance.log"), perfLogging));
+builder.Services.AddKeyedSingleton("upload", new FileLogger(Path.Combine(baseDir, "logs/upload.log"), perfLogging));
+builder.Services.AddKeyedSingleton("metrics", new FileLogger(Path.Combine(baseDir, "logs/system_metrics.log"), perfLogging));
+builder.Services.AddKeyedSingleton("default", new FileLogger(Path.Combine(baseDir, "logs/default.log"), perfLogging));
 
 // Configurations
 builder.Services.Configure<TestingConfiguration>(
@@ -102,6 +103,10 @@ builder.Services.AddHttpClient<IS3UploadService, S3UploadService>()
     {
         client.Timeout = TimeSpan.FromSeconds(30);
     });
+
+builder.Services.AddSingleton<BatchedProductImageUpdateService>();
+builder.Services.AddSingleton<IProductImageUpdateQueue>(sp => sp.GetRequiredService<BatchedProductImageUpdateService>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<BatchedProductImageUpdateService>());
 
 builder.Services.AddSingleton<IImageCompressionService, ImageCompressionServiceNEW>();
 builder.Services.AddSingleton<IFileProcessorService, FileProcessorService>();

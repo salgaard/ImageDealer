@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -92,7 +92,7 @@ namespace ImageDealer.Services
                 var nextBatch = _fileProcessor.GetNextBatch(_options.UploadBatchSize, _options.UploadableFolder);
                 while (nextBatch.Any() && _processingController.IsAutoEnabled && !stoppingToken.IsCancellationRequested)
                 {
-                    await _fileProcessor.UploadBatchForTestingAsync(nextBatch, stoppingToken);
+                    await _fileProcessor.UploadBatchAsync(nextBatch, stoppingToken);
                     _statusNotifier.RequestStatusUpdate();
 
                     nextBatch = _fileProcessor.GetNextBatch(_options.UploadBatchSize, _options.UploadableFolder);
