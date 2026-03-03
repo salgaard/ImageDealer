@@ -1,4 +1,4 @@
-﻿<Window x:Class="ImageDealerUI.MainWindow"
+<Window x:Class="ImageDealerUI.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="ImageDealer UI" Height="520" Width="900">
@@ -6,6 +6,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- Top buttons and status -->
@@ -19,6 +20,7 @@
         <!-- Grid for folder lists -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
@@ -49,8 +51,8 @@
                 </ListBox>
             </GroupBox>
 
-            <!-- Compressed -->
-            <GroupBox Header="Uploadable" Grid.Row="1" Grid.Column="0" Margin="6">
+            <!-- Uploadable -->
+            <GroupBox Header="Uploadable" Grid.Row="0" Grid.Column="2" Margin="6">
                 <ListBox x:Name="UploadableList">
                     <ListBox.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -60,8 +62,8 @@
                 </ListBox>
             </GroupBox>
 
-            <!-- Failed -->
-            <GroupBox Header="Failed" Grid.Row="1" Grid.Column="1" Margin="6">
+            <!-- Failed (all) -->
+            <GroupBox Header="Failed (all)" Grid.Row="1" Grid.Column="0" Margin="6">
                 <ListBox x:Name="FailedList">
                     <ListBox.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -70,6 +72,39 @@
                     </ListBox.ItemsPanel>
                 </ListBox>
             </GroupBox>
+
+            <!-- Failed (compression) -->
+            <GroupBox Header="Failed (compression)" Grid.Row="1" Grid.Column="1" Margin="6">
+                <ListBox x:Name="CompressionFailedList">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                </ListBox>
+            </GroupBox>
+
+            <!-- Failed (upload) -->
+            <GroupBox Header="Failed (upload)" Grid.Row="1" Grid.Column="2" Margin="6">
+                <ListBox x:Name="UploadFailedList">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                </ListBox>
+            </GroupBox>
         </Grid>
+
+        <!-- Failed product updates -->
+        <GroupBox Header="Failed product updates (S3 keys)" Grid.Row="2" Margin="6,8,6,0">
+            <ListBox x:Name="FailedProductUpdatesList">
+                <ListBox.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                    </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+            </ListBox>
+        </GroupBox>
     </Grid>
 </Window>

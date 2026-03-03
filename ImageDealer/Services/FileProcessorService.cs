@@ -82,7 +82,20 @@ public sealed class FileProcessorService : IFileProcessorService
         Directory.CreateDirectory(Path.Combine(basePath, _options.ProcessingFolder));
         Directory.CreateDirectory(Path.Combine(basePath, _options.CompressedFolder));
         Directory.CreateDirectory(Path.Combine(basePath, _options.UploadableFolder));
-        Directory.CreateDirectory(Path.Combine(basePath, _options.FailedFolder));
+        var compressionFailedFolder = string.IsNullOrWhiteSpace(_options.CompressionFailedFolder)
+            ? _options.FailedFolder
+            : _options.CompressionFailedFolder;
+        var uploadFailedFolder = string.IsNullOrWhiteSpace(_options.UploadFailedFolder)
+            ? _options.FailedFolder
+            : _options.UploadFailedFolder;
+
+        if (!string.IsNullOrWhiteSpace(compressionFailedFolder))
+            Directory.CreateDirectory(Path.Combine(basePath, compressionFailedFolder));
+        if (!string.IsNullOrWhiteSpace(uploadFailedFolder)
+            && !string.Equals(uploadFailedFolder, compressionFailedFolder, StringComparison.OrdinalIgnoreCase))
+        {
+            Directory.CreateDirectory(Path.Combine(basePath, uploadFailedFolder));
+        }
 
         _logger.LogInformation("Initialized folders at {BasePath}", basePath);
     }
@@ -154,7 +167,11 @@ public sealed class FileProcessorService : IFileProcessorService
         var processingPath = Path.Combine(_options.BasePath, _options.ProcessingFolder);
         var compressedPath = Path.Combine(_options.BasePath, _options.CompressedFolder);
         var uploadablePath = Path.Combine(_options.BasePath, _options.UploadableFolder);
-        var failedPath = Path.Combine(_options.BasePath, _options.FailedFolder);
+        var failedPath = Path.Combine(
+            _options.BasePath,
+            string.IsNullOrWhiteSpace(_options.CompressionFailedFolder)
+                ? _options.FailedFolder
+                : _options.CompressionFailedFolder);
 
         var batchSw = Stopwatch.StartNew();
 
@@ -246,7 +263,11 @@ public sealed class FileProcessorService : IFileProcessorService
 
     public async Task UploadBatchAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken)
     {
-        var failedPath = Path.Combine(_options.BasePath, _options.FailedFolder);
+        var failedPath = Path.Combine(
+            _options.BasePath,
+            string.IsNullOrWhiteSpace(_options.UploadFailedFolder)
+                ? _options.FailedFolder
+                : _options.UploadFailedFolder);
         var parallelism = Math.Min(batch.Count, _options.MaxConcurrentUploads);
 
         var batchSw = Stopwatch.StartNew();
@@ -293,11 +314,21 @@ public sealed class FileProcessorService : IFileProcessorService
                         await _updateQueue.EnqueueAsync(uploadResult.S3Key!, ct);
                         File.Delete(filePath);
                     }
+                    else if (uploadResult.FailureReason == UploadFailureReason.NetworkUnavailable)
+                    {
+                        _logger.LogWarning(
+                            "Network unavailable for {File} after {Max} retries — keeping in uploadable for retry",
+                            fileName,
+                            _options.MaxRetryAttempts);
+                    }
                     else
                     {
                         Interlocked.Increment(ref failed);
-                        _logger.LogError("Upload failed for {File} after {Max} retries",
-                            fileName, _options.MaxRetryAttempts);
+                        _logger.LogError(
+                            "Upload failed for {File} after {Max} retries with reason {Reason}",
+                            fileName,
+                            _options.MaxRetryAttempts,
+                            uploadResult.FailureReason);
                         File.Move(filePath, Path.Combine(failedPath, fileName), overwrite: true);
                     }
                 }
@@ -332,7 +363,11 @@ public sealed class FileProcessorService : IFileProcessorService
         var processingPath = Path.Combine(_options.BasePath, _options.ProcessingFolder);
         var compressedPath = Path.Combine(_options.BasePath, _options.CompressedFolder);
         var uploadablePath = Path.Combine(_options.BasePath, _options.UploadableFolder);
-        var failedPath = Path.Combine(_options.BasePath, _options.FailedFolder);
+        var failedPath = Path.Combine(
+            _options.BasePath,
+            string.IsNullOrWhiteSpace(_options.CompressionFailedFolder)
+                ? _options.FailedFolder
+                : _options.CompressionFailedFolder);
 
         var batchSw = Stopwatch.StartNew();
 
@@ -455,7 +490,11 @@ public sealed class FileProcessorService : IFileProcessorService
         var processingPath = Path.Combine(_options.BasePath, _options.ProcessingFolder);
         var compressedPath = Path.Combine(_options.BasePath, _options.CompressedFolder);
         var uploadablePath = Path.Combine(_options.BasePath, _options.UploadableFolder);
-        var failedPath = Path.Combine(_options.BasePath, _options.FailedFolder);
+        var failedPath = Path.Combine(
+            _options.BasePath,
+            string.IsNullOrWhiteSpace(_options.CompressionFailedFolder)
+                ? _options.FailedFolder
+                : _options.CompressionFailedFolder);
 
         var batchSw = Stopwatch.StartNew();
 
@@ -573,7 +612,11 @@ public sealed class FileProcessorService : IFileProcessorService
         var processingPath = Path.Combine(_options.BasePath, _options.ProcessingFolder);
         var compressedPath = Path.Combine(_options.BasePath, _options.CompressedFolder);
         var uploadablePath = Path.Combine(_options.BasePath, _options.UploadableFolder);
-        var failedPath = Path.Combine(_options.BasePath, _options.FailedFolder);
+        var failedPath = Path.Combine(
+            _options.BasePath,
+            string.IsNullOrWhiteSpace(_options.CompressionFailedFolder)
+                ? _options.FailedFolder
+                : _options.CompressionFailedFolder);
 
         int skipped = 0;
 
@@ -622,7 +665,11 @@ public sealed class FileProcessorService : IFileProcessorService
         IReadOnlyList<FileInfo> batch,
         CancellationToken cancellationToken)
     {
-        var failedPath = Path.Combine(_options.BasePath, _options.FailedFolder);
+        var failedPath = Path.Combine(
+            _options.BasePath,
+            string.IsNullOrWhiteSpace(_options.CompressionFailedFolder)
+                ? _options.FailedFolder
+                : _options.CompressionFailedFolder);
         var parallelism = Math.Min(batch.Count, _options.MaxConcurrentUploads);
 
         var batchSw = Stopwatch.StartNew();
@@ -684,12 +731,23 @@ public sealed class FileProcessorService : IFileProcessorService
 
                         File.Delete(filePath);
                     }
+                    else if (uploadResult.FailureReason == UploadFailureReason.NetworkUnavailable)
+                    {
+                        itemSw.Stop();
+                        _logger.LogWarning(
+                            "Network unavailable for {File} after {Max} retries — keeping in uploadable for retry (test mode)",
+                            fileName,
+                            _options.MaxRetryAttempts);
+                    }
                     else
                     {
                         itemSw.Stop();
                         Interlocked.Increment(ref failed);
-                        _logger.LogError("Upload failed for {File} after {Max} retries",
-                            fileName, _options.MaxRetryAttempts);
+                        _logger.LogError(
+                            "Upload failed for {File} after {Max} retries with reason {Reason}",
+                            fileName,
+                            _options.MaxRetryAttempts,
+                            uploadResult.FailureReason);
                         File.Move(filePath, Path.Combine(failedPath, fileName), overwrite: true);
                     }
                 }

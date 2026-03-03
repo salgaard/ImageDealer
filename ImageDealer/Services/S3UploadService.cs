@@ -1,8 +1,6 @@
-﻿using ImageDealer.Models;
+using ImageDealer.Models;
 using System;
-using System.Collections.Generic;
 using System.Net.Http;
-using System.Text;
 
 namespace ImageDealer.Services
 {
@@ -26,21 +24,29 @@ namespace ImageDealer.Services
 
         public async Task<UploadResult> UploadImageAsync(string filePath, string fileName, CancellationToken cancellationToken)
         {
-            var presignedPost = await _s3PresignedUrlService.GetPresignedPostAsync(cancellationToken);
-            if (presignedPost == null)
-            {
-                _logger.LogWarning("Could not obtain presigned POST URL for upload");
-                return new UploadResult { Success = false };
-            }
-
-            if (!File.Exists(filePath))
-            {
-                _logger.LogWarning("File not found for upload: {FilePath}", filePath);
-                return new UploadResult { Success = false };
-            }
-
             try
             {
+                var presignedPost = await _s3PresignedUrlService.GetPresignedPostAsync(cancellationToken);
+                if (presignedPost == null)
+                {
+                    _logger.LogWarning("Could not obtain presigned POST URL for upload");
+                    return new UploadResult
+                    {
+                        Success = false,
+                        FailureReason = UploadFailureReason.NetworkUnavailable
+                    };
+                }
+
+                if (!File.Exists(filePath))
+                {
+                    _logger.LogWarning("File not found for upload: {FilePath}", filePath);
+                    return new UploadResult
+                    {
+                        Success = false,
+                        FailureReason = UploadFailureReason.FileNotFound
+                    };
+                }
+
                 using var fileStream = File.OpenRead(filePath);
                 using var content = new MultipartFormDataContent();
                 string? s3Key = null;
@@ -61,25 +67,66 @@ namespace ImageDealer.Services
                 var fileContent = new StreamContent(fileStream);
                 content.Add(fileContent, "file", fileName);
 
-                var response = await _httpClient.PostAsync(presignedPost.Url, content, cancellationToken);
+                HttpResponseMessage response;
+                try
+                {
+                    response = await _httpClient.PostAsync(presignedPost.Url, content, cancellationToken);
+                }
+                catch (HttpRequestException ex)
+                {
+                    _logger.LogError(ex, "Network error uploading {FileName} to S3", fileName);
+                    return new UploadResult
+                    {
+                        Success = false,
+                        FailureReason = UploadFailureReason.NetworkUnavailable
+                    };
+                }
+                catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    _logger.LogError(ex, "Network timeout uploading {FileName} to S3", fileName);
+                    return new UploadResult
+                    {
+                        Success = false,
+                        FailureReason = UploadFailureReason.NetworkUnavailable
+                    };
+                }
 
                 if (response.IsSuccessStatusCode)
                 {
                     _logger.LogDebug("Successfully uploaded {FileName} to S3", fileName);
-                    return new UploadResult { Success = true, S3Key = s3Key };
+                    return new UploadResult
+                    {
+                        Success = true,
+                        S3Key = s3Key,
+                        FailureReason = UploadFailureReason.None
+                    };
                 }
-                else
+
+                var errorContent = await response.Content.ReadAsStringAsync(cancellationToken);
+                _logger.LogError(
+                    "Failed to upload {FileName}: {StatusCode} - {Error}",
+                    fileName,
+                    response.StatusCode,
+                    errorContent);
+
+                return new UploadResult
                 {
-                    var errorContent = await response.Content.ReadAsStringAsync(cancellationToken);
-                    _logger.LogError("Failed to upload {FileName}: {StatusCode} - {Error}",
-                        fileName, response.StatusCode, errorContent);
-                    return new UploadResult { Success = false };
-                }
+                    Success = false,
+                    FailureReason = UploadFailureReason.RemoteError
+                };
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error uploading {FileName} to S3", fileName);
-                return new UploadResult { Success = false };
+                _logger.LogError(ex, "Unexpected error uploading {FileName} to S3", fileName);
+                return new UploadResult
+                {
+                    Success = false,
+                    FailureReason = UploadFailureReason.Unknown
+                };
             }
         }
     }

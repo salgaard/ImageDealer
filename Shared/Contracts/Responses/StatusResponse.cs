@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
 
@@ -10,6 +10,11 @@ namespace Shared.Contracts.Responses
         public bool AutoEnabled { get; set; }
 
         public FolderGroup Folders { get; set; } = new();
+
+        public bool NetworkOnline { get; set; }
+        public DateTimeOffset? LastNetworkCheckUtc { get; set; }
+
+        public string[] FailedProductUpdateKeys { get; set; } = Array.Empty<string>();
     }
 
     public class FolderGroup
@@ -18,6 +23,8 @@ namespace Shared.Contracts.Responses
         public FolderFiles Processing { get; set; } = new();
         public FolderFiles Uploadable { get; set; } = new();
         public FolderFiles Failed { get; set; } = new();
+        public FolderFiles CompressionFailed { get; set; } = new();
+        public FolderFiles UploadFailed { get; set; } = new();
     }
 
     public class FolderFiles

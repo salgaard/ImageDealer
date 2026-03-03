@@ -1,4 +1,4 @@
-﻿using ImageDealer.Logging;
+using ImageDealer.Logging;
 using ImageDealer.Models;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -25,6 +25,7 @@ public sealed class NamedPipeServer : BackgroundService
     private readonly ProcessingControllerService _processingController;
     private readonly ILogger<NamedPipeServer> _logger;
     private readonly StatusUpdateNotifier _statusNotifier;
+    private readonly INetworkHealthService _networkHealth;
     private readonly FileLogger _defaultLogger;
 
     public NamedPipeServer(
@@ -32,12 +33,14 @@ public sealed class NamedPipeServer : BackgroundService
         ProcessingControllerService controller,
         ILogger<NamedPipeServer> logger,
         StatusUpdateNotifier statusNotifier,
+        INetworkHealthService networkHealth,
         [FromKeyedServices("default")] FileLogger defaultLogger)
     {
         _options = options;
         _processingController = controller;
         _logger = logger;
         _statusNotifier = statusNotifier;
+        _networkHealth = networkHealth;
         _defaultLogger = defaultLogger;
     }
 
@@ -247,6 +250,30 @@ public sealed class NamedPipeServer : BackgroundService
             }
         }
 
+        var compressionFailedFolder = string.IsNullOrWhiteSpace(_options.CompressionFailedFolder)
+            ? _options.FailedFolder
+            : _options.CompressionFailedFolder;
+        var uploadFailedFolder = string.IsNullOrWhiteSpace(_options.UploadFailedFolder)
+            ? _options.FailedFolder
+            : _options.UploadFailedFolder;
+
+        string[] failedProductUpdateKeys = Array.Empty<string>();
+        try
+        {
+            var failedUpdatesPath = Path.Combine(_options.BasePath, "failed-product-updates.json");
+            if (File.Exists(failedUpdatesPath))
+            {
+                var json = File.ReadAllText(failedUpdatesPath);
+                failedProductUpdateKeys =
+                    JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString)
+                    ?? Array.Empty<string>();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Error reading failed product update keys");
+        }
+
         var status = new StatusResponse
         {
             Status = _processingController.IsAutoEnabled ? "running: auto enabled" : "running: auto disabled",
@@ -256,8 +283,13 @@ public sealed class NamedPipeServer : BackgroundService
                 Incoming = new FolderFiles { Files = GetFiles(_options.IncomingFolder) },
                 Processing = new FolderFiles { Files = GetFiles(_options.ProcessingFolder) },
                 Uploadable = new FolderFiles { Files = GetFiles(_options.UploadableFolder) },
-                Failed = new FolderFiles { Files = GetFiles(_options.FailedFolder) }
-            }
+                Failed = new FolderFiles { Files = GetFiles(_options.FailedFolder) },
+                CompressionFailed = new FolderFiles { Files = GetFiles(compressionFailedFolder) },
+                UploadFailed = new FolderFiles { Files = GetFiles(uploadFailedFolder) }
+            },
+            NetworkOnline = _networkHealth.IsOnline,
+            LastNetworkCheckUtc = _networkHealth.LastCheckUtc,
+            FailedProductUpdateKeys = failedProductUpdateKeys
         };
 
         return JsonSerializer.Serialize(status, SharedJsonSerializerContext.Default.StatusResponse);

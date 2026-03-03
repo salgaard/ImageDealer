@@ -31,6 +31,7 @@ public sealed class BatchedProductImageUpdateService : IProductImageUpdateQueue,
         _options = options;
         _logger = logger;
         _failedKeysPath = Path.Combine(options.BasePath, "failed-product-updates.json");
+
         _updateService = updateService;
         _channel = Channel.CreateBounded<string>(new BoundedChannelOptions(1000)
         {
@@ -49,6 +50,7 @@ public sealed class BatchedProductImageUpdateService : IProductImageUpdateQueue,
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
+        Directory.CreateDirectory(_failedKeysPath);
         _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _processingTask = ProcessLoopAsync(_cts.Token);
         return Task.CompletedTask;

@@ -18,6 +18,7 @@ namespace ImageDealer.Services
         private readonly ImageDealerConfiguration _options;
         private readonly ProcessingControllerService _processingController;
         private readonly StatusUpdateNotifier _statusNotifier;
+        private readonly INetworkHealthService _networkHealth;
         private readonly SemaphoreSlim _signal = new(0, 1);
         private FileSystemWatcher? _watcher;
 
@@ -27,7 +28,8 @@ namespace ImageDealer.Services
             ImageDealerConfiguration options,
             ProcessingControllerService processingController,
             IHostApplicationLifetime lifetime,
-            StatusUpdateNotifier statusNotifier)
+            StatusUpdateNotifier statusNotifier,
+            INetworkHealthService networkHealth)
         {
             _logger = logger;
             _fileProcessor = fileProcessor;
@@ -35,6 +37,7 @@ namespace ImageDealer.Services
             _processingController = processingController;
             _lifetime = lifetime;
             _statusNotifier = statusNotifier;
+            _networkHealth = networkHealth;
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -69,6 +72,21 @@ namespace ImageDealer.Services
             while (!stoppingToken.IsCancellationRequested && _processingController.IsAutoEnabled)
             {
                 _statusNotifier.RequestStatusUpdateIfNeeded();
+
+                if (!_networkHealth.IsOnline)
+                {
+                    _logger.LogWarning("Network is offline — pausing uploads until connectivity is restored");
+                    try
+                    {
+                        await _networkHealth.WaitForOnlineAsync(stoppingToken);
+                    }
+                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                    {
+                        break;
+                    }
+
+                    continue;
+                }
 
                 using var iterCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
                 try

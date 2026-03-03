@@ -29,12 +29,12 @@ builder.Services.Configure<HostOptions>(options =>
 
 // Persistent Performance Logging
 string baseDir = !builder.Environment.IsDevelopment() ? AppContext.BaseDirectory : "";
-bool perfLogging = builder.Configuration.GetValue("ImageDealer:EnablePerformanceLogging", true);
-builder.Services.AddKeyedSingleton("compression", new FileLogger(Path.Combine(baseDir, "logs/compression.log"), perfLogging));
-builder.Services.AddKeyedSingleton("compression_algorithm_performance", new FileLogger(Path.Combine(baseDir, "logs/compression_algorithm_performance.log"), perfLogging));
-builder.Services.AddKeyedSingleton("upload", new FileLogger(Path.Combine(baseDir, "logs/upload.log"), perfLogging));
-builder.Services.AddKeyedSingleton("metrics", new FileLogger(Path.Combine(baseDir, "logs/system_metrics.log"), perfLogging));
-builder.Services.AddKeyedSingleton("default", new FileLogger(Path.Combine(baseDir, "logs/default.log"), perfLogging));
+bool enablePerfLogging = builder.Configuration.GetValue("ImageDealer:EnablePerformanceLogging", true);
+builder.Services.AddKeyedSingleton("compression", new FileLogger(Path.Combine(baseDir, "logs/compression.log"), enablePerfLogging));
+builder.Services.AddKeyedSingleton("compression_algorithm_performance", new FileLogger(Path.Combine(baseDir, "logs/compression_algorithm_performance.log"), enablePerfLogging));
+builder.Services.AddKeyedSingleton("upload", new FileLogger(Path.Combine(baseDir, "logs/upload.log"), enablePerfLogging));
+builder.Services.AddKeyedSingleton("metrics", new FileLogger(Path.Combine(baseDir, "logs/system_metrics.log"), enablePerfLogging));
+builder.Services.AddKeyedSingleton("default", new FileLogger(Path.Combine(baseDir, "logs/default.log"), enablePerfLogging));
 
 // Configurations
 builder.Services.Configure<TestingConfiguration>(
@@ -104,6 +104,13 @@ builder.Services.AddHttpClient<IS3UploadService, S3UploadService>()
         client.Timeout = TimeSpan.FromSeconds(30);
     });
 
+builder.Services.AddHttpClient("NetworkHealth")
+    .ConfigureHttpClient(client =>
+    {
+        client.BaseAddress = new Uri(builder.Configuration["Api:BaseAddress"]!);
+        client.Timeout = TimeSpan.FromSeconds(10);
+    });
+
 builder.Services.AddSingleton<BatchedProductImageUpdateService>();
 builder.Services.AddSingleton<IProductImageUpdateQueue>(sp => sp.GetRequiredService<BatchedProductImageUpdateService>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<BatchedProductImageUpdateService>());
@@ -112,10 +119,13 @@ builder.Services.AddSingleton<IImageCompressionService, ImageCompressionServiceN
 builder.Services.AddSingleton<IFileProcessorService, FileProcessorService>();
 builder.Services.AddSingleton<ProcessingControllerService>();
 builder.Services.AddSingleton<StatusUpdateNotifier>();
+builder.Services.AddSingleton<NetworkHealthService>();
+builder.Services.AddSingleton<INetworkHealthService>(sp => sp.GetRequiredService<NetworkHealthService>());
 builder.Services.AddSingleton<NamedPipeServer>();
 builder.Services.AddHostedService<NamedPipeServer>(sp => sp.GetRequiredService<NamedPipeServer>());
 builder.Services.AddHostedService<ImageDealerBackgroundService>();
 builder.Services.AddHostedService<ImageUploadBackgroundService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<NetworkHealthService>());
 
 if (builder.Configuration.GetValue<bool>("Testing:Enabled"))
 {

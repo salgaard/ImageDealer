@@ -1,4 +1,4 @@
-﻿using ImageDealerUI.Services;
+using ImageDealerUI.Services;
 using Microsoft.Extensions.Logging;
 using Shared.Contracts.Responses;
 using Shared.Serialization;
@@ -21,6 +21,9 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<string> _processingFiles = new();
     private readonly ObservableCollection<string> _uploadableList = new();
     private readonly ObservableCollection<string> _failedFiles = new();
+    private readonly ObservableCollection<string> _compressionFailedFiles = new();
+    private readonly ObservableCollection<string> _uploadFailedFiles = new();
+    private readonly ObservableCollection<string> _failedProductUpdateKeys = new();
 
     public MainWindow(ILogger<MainWindow> logger, NamedPipeClient pipeClient)
     {
@@ -33,6 +36,9 @@ public partial class MainWindow : Window
         ProcessingList.ItemsSource = _processingFiles;
         UploadableList.ItemsSource = _uploadableList;
         FailedList.ItemsSource = _failedFiles;
+        CompressionFailedList.ItemsSource = _compressionFailedFiles;
+        UploadFailedList.ItemsSource = _uploadFailedFiles;
+        FailedProductUpdatesList.ItemsSource = _failedProductUpdateKeys;
 
         _pipeClient.PushReceived += OnPushReceived;
 
@@ -123,7 +129,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        StatusText.Text = status.Status;
+        var networkText = status.NetworkOnline
+            ? "Network: Online"
+            : "Network: OFFLINE (uploads paused)";
+
+        StatusText.Text = $"{status.Status} — {networkText}";
 
         StartAutoButton.IsEnabled = !status.AutoEnabled;
         StopAutoButton.IsEnabled = status.AutoEnabled;
@@ -132,6 +142,9 @@ public partial class MainWindow : Window
         UpdateCollection(_processingFiles, status.Folders.Processing.Files);
         UpdateCollection(_uploadableList, status.Folders.Uploadable.Files);
         UpdateCollection(_failedFiles, status.Folders.Failed.Files);
+        UpdateCollection(_compressionFailedFiles, status.Folders.CompressionFailed?.Files);
+        UpdateCollection(_uploadFailedFiles, status.Folders.UploadFailed?.Files);
+        UpdateCollection(_failedProductUpdateKeys, status.FailedProductUpdateKeys);
     }
 
     private static void UpdateCollection(ObservableCollection<string> collection, string[]? items)
@@ -148,6 +161,9 @@ public partial class MainWindow : Window
         _processingFiles.Clear();
         _uploadableList.Clear();
         _failedFiles.Clear();
+        _compressionFailedFiles.Clear();
+        _uploadFailedFiles.Clear();
+        _failedProductUpdateKeys.Clear();
     }
 
     protected override async void OnClosed(EventArgs e)
