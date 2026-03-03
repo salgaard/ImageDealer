@@ -96,9 +96,24 @@
             </GroupBox>
         </Grid>
 
+        <!-- Failed (upload staging) -->
+        <GroupBox Header="Failed (upload staging)" Grid.Row="2" Margin="6,8,6,0" HorizontalAlignment="Left" Width="350">
+            <ListBox x:Name="UploadStagingFailedList"
+                     Height="80"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto">
+                <ListBox.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                    </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+            </ListBox>
+        </GroupBox>
+
         <!-- Failed product updates -->
-        <GroupBox Header="Failed product updates (S3 keys)" Grid.Row="2" Margin="6,8,6,0">
-            <ListBox x:Name="FailedProductUpdatesList">
+        <GroupBox Header="Failed product updates (S3 keys)" Grid.Row="2" Margin="6,8,6,0" HorizontalAlignment="Right" Width="350">
+            <ListBox x:Name="FailedProductUpdatesList"
+                     Height="80"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto">
                 <ListBox.ItemsPanel>
                     <ItemsPanelTemplate>
                         <VirtualizingStackPanel VirtualizationMode="Recycling"/>

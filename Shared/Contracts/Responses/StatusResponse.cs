@@ -25,6 +25,7 @@ namespace Shared.Contracts.Responses
         public FolderFiles Failed { get; set; } = new();
         public FolderFiles CompressionFailed { get; set; } = new();
         public FolderFiles UploadFailed { get; set; } = new();
+        public FolderFiles UploadStagingFailed { get; set; } = new();
     }
 
     public class FolderFiles

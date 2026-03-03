@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<string> _failedFiles = new();
     private readonly ObservableCollection<string> _compressionFailedFiles = new();
     private readonly ObservableCollection<string> _uploadFailedFiles = new();
+    private readonly ObservableCollection<string> _uploadStagingFailedFiles = new();
     private readonly ObservableCollection<string> _failedProductUpdateKeys = new();
 
     public MainWindow(ILogger<MainWindow> logger, NamedPipeClient pipeClient)
@@ -38,6 +39,7 @@ public partial class MainWindow : Window
         FailedList.ItemsSource = _failedFiles;
         CompressionFailedList.ItemsSource = _compressionFailedFiles;
         UploadFailedList.ItemsSource = _uploadFailedFiles;
+        UploadStagingFailedList.ItemsSource = _uploadStagingFailedFiles;
         FailedProductUpdatesList.ItemsSource = _failedProductUpdateKeys;
 
         _pipeClient.PushReceived += OnPushReceived;
@@ -144,6 +146,7 @@ public partial class MainWindow : Window
         UpdateCollection(_failedFiles, status.Folders.Failed.Files);
         UpdateCollection(_compressionFailedFiles, status.Folders.CompressionFailed?.Files);
         UpdateCollection(_uploadFailedFiles, status.Folders.UploadFailed?.Files);
+        UpdateCollection(_uploadStagingFailedFiles, status.Folders.UploadStagingFailed?.Files);
         UpdateCollection(_failedProductUpdateKeys, status.FailedProductUpdateKeys);
     }
 
@@ -163,6 +166,7 @@ public partial class MainWindow : Window
         _failedFiles.Clear();
         _compressionFailedFiles.Clear();
         _uploadFailedFiles.Clear();
+        _uploadStagingFailedFiles.Clear();
         _failedProductUpdateKeys.Clear();
     }
 

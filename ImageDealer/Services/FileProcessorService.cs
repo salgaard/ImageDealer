@@ -88,6 +88,9 @@ public sealed class FileProcessorService : IFileProcessorService
         var uploadFailedFolder = string.IsNullOrWhiteSpace(_options.UploadFailedFolder)
             ? _options.FailedFolder
             : _options.UploadFailedFolder;
+        var uploadStagingFailedFolder = string.IsNullOrWhiteSpace(_options.UploadStagingFailedFolder)
+            ? uploadFailedFolder
+            : _options.UploadStagingFailedFolder;
 
         if (!string.IsNullOrWhiteSpace(compressionFailedFolder))
             Directory.CreateDirectory(Path.Combine(basePath, compressionFailedFolder));
@@ -95,6 +98,12 @@ public sealed class FileProcessorService : IFileProcessorService
             && !string.Equals(uploadFailedFolder, compressionFailedFolder, StringComparison.OrdinalIgnoreCase))
         {
             Directory.CreateDirectory(Path.Combine(basePath, uploadFailedFolder));
+        }
+        if (!string.IsNullOrWhiteSpace(uploadStagingFailedFolder)
+            && !string.Equals(uploadStagingFailedFolder, compressionFailedFolder, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(uploadStagingFailedFolder, uploadFailedFolder, StringComparison.OrdinalIgnoreCase))
+        {
+            Directory.CreateDirectory(Path.Combine(basePath, uploadStagingFailedFolder));
         }
 
         _logger.LogInformation("Initialized folders at {BasePath}", basePath);
@@ -152,11 +161,27 @@ public sealed class FileProcessorService : IFileProcessorService
                 File.Move(source, destination, overwrite: overwrite);
                 return true;
             }
-            catch (Exception ex) when (i < maxAttempts - 1 && ex is IOException or UnauthorizedAccessException)
+            catch (IOException) when (i < maxAttempts - 1)
             {
                 await Task.Delay(delayMs * (i + 1), ct);
             }
+            catch (UnauthorizedAccessException) when (i < maxAttempts - 1)
+            {
+                // Often transient (file briefly locked by another process) — retry a few times
+                await Task.Delay(delayMs * (i + 1), ct);
+            }
+            catch (IOException)
+            {
+                // Final attempt failed, give up
+                return false;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                // Final attempt failed, give up
+                return false;
+            }
         }
+
         return false;
     }
 
@@ -209,8 +234,16 @@ public sealed class FileProcessorService : IFileProcessorService
 
                     if (!await TryMoveFileAsync(file.FullName, processingFilePath, ct))
                     {
-                        _logger.LogWarning("Could not move {File} to processing after retries, skipping", originalFileName);
-                        Interlocked.Increment(ref skipped);
+                        _logger.LogWarning(
+                            "Could not move {File} from incoming to processing after retries — moving to compression failed",
+                            originalFileName);
+
+                        if (File.Exists(file.FullName))
+                        {
+                            File.Move(file.FullName, failedFilePath, overwrite: true);
+                        }
+
+                        Interlocked.Increment(ref failed);
                         return;
                     }
 
@@ -234,12 +267,57 @@ public sealed class FileProcessorService : IFileProcessorService
                     File.Delete(processingFilePath);
                     Interlocked.Increment(ref succeeded);
 
-                    if (!await TryMoveFileAsync(compressedFilePath, uploadableFilePath, ct))
+                if (!await TryMoveFileAsync(compressedFilePath, uploadableFilePath, ct))
+                {
+                    var sourceExists = File.Exists(compressedFilePath);
+                    var destExists = File.Exists(uploadableFilePath);
+
+                    if (!sourceExists && destExists)
                     {
-                        _logger.LogWarning("Could not move {File} to uploadable after retries", originalFileName);
+                        _logger.LogWarning(
+                            "Move from compressed to uploadable reported failure for {File}, but source '{Source}' is missing and destination '{Destination}' exists. Treating as succeeded.",
+                            originalFileName,
+                            compressedFilePath,
+                            uploadableFilePath);
+                        return;
+                    }
+
+                    if (!sourceExists && !destExists)
+                    {
+                        _logger.LogError(
+                            "Compressed file {File} is missing from '{Source}' and not found in uploadable '{Destination}' after move failure. Possible external delete.",
+                            originalFileName,
+                            compressedFilePath,
+                            uploadableFilePath);
                         Interlocked.Increment(ref failed);
                         Interlocked.Decrement(ref succeeded);
+                        return;
                     }
+
+                    var compressedFailedPath = Path.Combine(failedPath, compressedFileName);
+                    try
+                    {
+                        File.Move(compressedFilePath, compressedFailedPath, overwrite: true);
+                        _logger.LogWarning(
+                            "Could not move compressed file {File} from '{Source}' to uploadable '{Destination}' after retries — moved compressed file to compression failed '{FailedPath}'",
+                            originalFileName,
+                            compressedFilePath,
+                            uploadableFilePath,
+                            compressedFailedPath);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(
+                            ex,
+                            "Failed to move compressed file {File} from '{Source}' to compression failed '{FailedPath}' after upload staging failure",
+                            originalFileName,
+                            compressedFilePath,
+                            compressedFailedPath);
+                    }
+
+                    Interlocked.Increment(ref failed);
+                    Interlocked.Decrement(ref succeeded);
+                }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -449,7 +527,52 @@ public sealed class FileProcessorService : IFileProcessorService
 
                 if (!await TryMoveFileAsync(compressedFilePath, uploadableFilePath, ct))
                 {
-                    _logger.LogWarning("Could not move {File} to uploadable after retries", originalFileName);
+                    var sourceExists = File.Exists(compressedFilePath);
+                    var destExists = File.Exists(uploadableFilePath);
+
+                    if (!sourceExists && destExists)
+                    {
+                        _logger.LogWarning(
+                            "Move from compressed to uploadable reported failure for {File}, but source '{Source}' is missing and destination '{Destination}' exists. Treating as succeeded.",
+                            originalFileName,
+                            compressedFilePath,
+                            uploadableFilePath);
+                        return;
+                    }
+
+                    if (!sourceExists && !destExists)
+                    {
+                        _logger.LogError(
+                            "Compressed file {File} is missing from '{Source}' and not found in uploadable '{Destination}' after move failure. Possible external delete.",
+                            originalFileName,
+                            compressedFilePath,
+                            uploadableFilePath);
+                        Interlocked.Increment(ref failed);
+                        Interlocked.Decrement(ref succeeded);
+                        return;
+                    }
+
+                    var compressedFailedPath = Path.Combine(failedPath, compressedFileName);
+                    try
+                    {
+                        File.Move(compressedFilePath, compressedFailedPath, overwrite: true);
+                        _logger.LogWarning(
+                            "Could not move compressed file {File} from '{Source}' to uploadable '{Destination}' after retries — moved compressed file to compression failed '{FailedPath}'",
+                            originalFileName,
+                            compressedFilePath,
+                            uploadableFilePath,
+                            compressedFailedPath);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(
+                            ex,
+                            "Failed to move compressed file {File} from '{Source}' to compression failed '{FailedPath}' after upload staging failure",
+                            originalFileName,
+                            compressedFilePath,
+                            compressedFailedPath);
+                    }
+
                     Interlocked.Increment(ref failed);
                     Interlocked.Decrement(ref succeeded);
                     return;
@@ -571,7 +694,52 @@ public sealed class FileProcessorService : IFileProcessorService
 
                 if (!await TryMoveFileAsync(compressedFilePath, uploadableFilePath, cancellationToken))
                 {
-                    _logger.LogWarning("Could not move {File} to uploadable after retries", originalFileName);
+                    var sourceExists = File.Exists(compressedFilePath);
+                    var destExists = File.Exists(uploadableFilePath);
+
+                    if (!sourceExists && destExists)
+                    {
+                        _logger.LogWarning(
+                            "Move from compressed to uploadable reported failure for {File}, but source '{Source}' is missing and destination '{Destination}' exists. Treating as succeeded.",
+                            originalFileName,
+                            compressedFilePath,
+                            uploadableFilePath);
+                        continue;
+                    }
+
+                    if (!sourceExists && !destExists)
+                    {
+                        _logger.LogError(
+                            "Compressed file {File} is missing from '{Source}' and not found in uploadable '{Destination}' after move failure. Possible external delete.",
+                            originalFileName,
+                            compressedFilePath,
+                            uploadableFilePath);
+                        failed++;
+                        succeeded--;
+                        continue;
+                    }
+
+                    var compressedFailedPath = Path.Combine(failedPath, compressedFileName);
+                    try
+                    {
+                        File.Move(compressedFilePath, compressedFailedPath, overwrite: true);
+                        _logger.LogWarning(
+                            "Could not move compressed file {File} from '{Source}' to uploadable '{Destination}' after retries — moved compressed file to compression failed '{FailedPath}'",
+                            originalFileName,
+                            compressedFilePath,
+                            uploadableFilePath,
+                            compressedFailedPath);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(
+                            ex,
+                            "Failed to move compressed file {File} from '{Source}' to compression failed '{FailedPath}' after upload staging failure",
+                            originalFileName,
+                            compressedFilePath,
+                            compressedFailedPath);
+                    }
+
                     failed++;
                     succeeded--;
                     continue;
@@ -836,7 +1004,9 @@ public sealed class FileProcessorService : IFileProcessorService
 
                     if (!await TryMoveFileAsync(fileInfo.FullName, processingFilePath, ct))
                     {
-                        _logger.LogWarning("Could not move {File} to processing after retries, skipping", originalFileName);
+                        _logger.LogWarning(
+                            "Could not move {File} from incoming to processing after retries — skipping in comparison run",
+                            originalFileName);
                         return;
                     }
 

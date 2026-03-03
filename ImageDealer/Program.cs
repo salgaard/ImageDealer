@@ -126,6 +126,7 @@ builder.Services.AddHostedService<NamedPipeServer>(sp => sp.GetRequiredService<N
 builder.Services.AddHostedService<ImageDealerBackgroundService>();
 builder.Services.AddHostedService<ImageUploadBackgroundService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<NetworkHealthService>());
+builder.Services.AddHostedService<CompressionRetryBackgroundService>();
 
 if (builder.Configuration.GetValue<bool>("Testing:Enabled"))
 {

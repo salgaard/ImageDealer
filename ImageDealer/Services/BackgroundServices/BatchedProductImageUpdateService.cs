@@ -1,16 +1,17 @@
 using ImageDealer.Models;
+using ImageDealer.Services;
 using Shared.Serialization;
 using System.Text.Json;
 using System.Threading.Channels;
 
-namespace ImageDealer.Services;
+namespace ImageDealer.Services.BackgroundServices;
 
 public interface IProductImageUpdateQueue
 {
     ValueTask EnqueueAsync(string s3Key, CancellationToken cancellationToken = default);
 }
 
-public sealed class BatchedProductImageUpdateService : IProductImageUpdateQueue, IHostedService, IDisposable
+public sealed class BatchedProductImageUpdateService : BackgroundService, IProductImageUpdateQueue
 {
     private readonly Channel<string> _channel;
     private readonly IServiceScopeFactory _scopeFactory;
@@ -18,14 +19,14 @@ public sealed class BatchedProductImageUpdateService : IProductImageUpdateQueue,
     private readonly ILogger<BatchedProductImageUpdateService> _logger;
     private readonly string _failedKeysPath;
     private readonly IProductImageUpdateService _updateService;
-    private CancellationTokenSource? _cts;
-    private Task? _processingTask;
+    private readonly INetworkHealthService _networkHealth;
 
     public BatchedProductImageUpdateService(
         IServiceScopeFactory scopeFactory,
         ImageDealerConfiguration options,
         ILogger<BatchedProductImageUpdateService> logger,
-        IProductImageUpdateService updateService)
+        IProductImageUpdateService updateService,
+        INetworkHealthService networkHealth)
     {
         _scopeFactory = scopeFactory;
         _options = options;
@@ -33,6 +34,7 @@ public sealed class BatchedProductImageUpdateService : IProductImageUpdateQueue,
         _failedKeysPath = Path.Combine(options.BasePath, "failed-product-updates.json");
 
         _updateService = updateService;
+        _networkHealth = networkHealth;
         _channel = Channel.CreateBounded<string>(new BoundedChannelOptions(1000)
         {
             FullMode = BoundedChannelFullMode.Wait,
@@ -48,25 +50,8 @@ public sealed class BatchedProductImageUpdateService : IProductImageUpdateQueue,
             : _channel.Writer.WriteAsync(s3Key, cancellationToken);
     }
 
-    public Task StartAsync(CancellationToken cancellationToken)
-    {
-        Directory.CreateDirectory(_failedKeysPath);
-        _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _processingTask = ProcessLoopAsync(_cts.Token);
-        return Task.CompletedTask;
-    }
-
-    public async Task StopAsync(CancellationToken cancellationToken)
-    {
-        _channel.Writer.TryComplete();
-
-        if (_processingTask != null)
-        {
-            await _processingTask;
-        }
-
-        _cts?.Cancel();
-    }
+    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+        => ProcessLoopAsync(stoppingToken);
 
     private async Task ProcessLoopAsync(CancellationToken ct)
     {
@@ -142,6 +127,14 @@ public sealed class BatchedProductImageUpdateService : IProductImageUpdateQueue,
         {
             try
             {
+                if (!_networkHealth.IsOnline)
+                {
+                    _logger.LogWarning(
+                        "Network offline — skipping product image batch update for {Count} keys until connectivity is restored",
+                        keys.Count);
+                    await _networkHealth.WaitForOnlineAsync(ct);
+                }
+
                 bool success = await _updateService.UpdateProductImagesBatchAsync(keys, ct);
 
                 if (success)
@@ -176,6 +169,22 @@ public sealed class BatchedProductImageUpdateService : IProductImageUpdateQueue,
             "Product image batch update failed after {Max} attempts for {Count} keys, persisting to disk",
             maxAttempts, keys.Count);
         await PersistFailedKeysAsync(keys);
+
+        // Re-enqueue failed keys for another attempt later in this runtime
+        try
+        {
+            // Back off a bit before retrying to avoid hammering the API
+            await Task.Delay(TimeSpan.FromMinutes(1), ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return;
+        }
+
+        foreach (var key in keys)
+        {
+            _channel.Writer.TryWrite(key);
+        }
     }
 
     private async Task PersistFailedKeysAsync(List<string> keys)
@@ -189,8 +198,12 @@ public sealed class BatchedProductImageUpdateService : IProductImageUpdateQueue,
                 existing = JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString) ?? [];
             }
 
-            existing.AddRange(keys);
-            var newJson = JsonSerializer.Serialize(existing, SharedJsonSerializerContext.Default.ListString);
+            // Merge and deduplicate
+            var set = new HashSet<string>(existing, StringComparer.Ordinal);
+            foreach (var key in keys)
+                set.Add(key);
+
+            var newJson = JsonSerializer.Serialize(set.ToList(), SharedJsonSerializerContext.Default.ListString);
             await File.WriteAllTextAsync(_failedKeysPath, newJson);
 
             _logger.LogWarning("Persisted {Count} failed product update keys to {Path}", keys.Count, _failedKeysPath);
@@ -216,8 +229,6 @@ public sealed class BatchedProductImageUpdateService : IProductImageUpdateQueue,
                 _logger.LogInformation("Re-enqueueing {Count} previously failed product update keys", keys.Count);
                 foreach (var key in keys)
                     _channel.Writer.TryWrite(key);
-
-                File.Delete(_failedKeysPath);
             }
         }
         catch (Exception ex)
@@ -226,8 +237,4 @@ public sealed class BatchedProductImageUpdateService : IProductImageUpdateQueue,
         }
     }
 
-    public void Dispose()
-    {
-        _cts?.Dispose();
-    }
 }

@@ -33,5 +33,7 @@ namespace ImageDealer.Models
         public int NetworkHealthCheckIntervalSeconds { get; set; } = 30;
         public int NetworkHealthFailureThreshold { get; set; } = 3;
         public string NetworkHealthRelativeEndpoint { get; set; } = "/";
+
+        public string UploadStagingFailedFolder { get; set; } = string.Empty;
     }
 }

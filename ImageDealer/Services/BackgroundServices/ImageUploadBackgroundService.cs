@@ -110,6 +110,12 @@ namespace ImageDealer.Services
                 var nextBatch = _fileProcessor.GetNextBatch(_options.UploadBatchSize, _options.UploadableFolder);
                 while (nextBatch.Any() && _processingController.IsAutoEnabled && !stoppingToken.IsCancellationRequested)
                 {
+                    if (!_networkHealth.IsOnline)
+                    {
+                        _logger.LogWarning("Network went offline during upload loop — breaking current batch processing");
+                        break;
+                    }
+
                     await _fileProcessor.UploadBatchAsync(nextBatch, stoppingToken);
                     _statusNotifier.RequestStatusUpdate();
 

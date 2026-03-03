@@ -1,6 +1,7 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
+using ImageDealer.Services;
 
 namespace ImageDealer.Services.BackgroundServices
 {
@@ -8,13 +9,16 @@ namespace ImageDealer.Services.BackgroundServices
     {
         private readonly IKeycloakTokenCache _tokenCache;
         private readonly ILogger<KeycloakTokenRefreshService> _logger;
+        private readonly INetworkHealthService _networkHealth;
 
         public KeycloakTokenRefreshService(
             IKeycloakTokenCache tokenCache,
-            ILogger<KeycloakTokenRefreshService> logger)
+            ILogger<KeycloakTokenRefreshService> logger,
+            INetworkHealthService networkHealth)
         {
             _tokenCache = tokenCache;
             _logger = logger;
+            _networkHealth = networkHealth;
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -23,6 +27,21 @@ namespace ImageDealer.Services.BackgroundServices
 
             // Initial delay to let the service fully start
             await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+
+            // Wait for network before initial authentication, if needed
+            if (!_networkHealth.IsOnline)
+            {
+                _logger.LogWarning("Network offline — delaying initial Keycloak authentication until connectivity is restored");
+                try
+                {
+                    await _networkHealth.WaitForOnlineAsync(stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    _logger.LogInformation("Token refresh service is stopping before initial authentication");
+                    return;
+                }
+            }
 
             // Initial authentication
             try
@@ -40,6 +59,13 @@ namespace ImageDealer.Services.BackgroundServices
             {
                 try
                 {
+                    if (!_networkHealth.IsOnline)
+                    {
+                        _logger.LogWarning("Network offline — skipping Keycloak token refresh until connectivity is restored");
+                        await _networkHealth.WaitForOnlineAsync(stoppingToken);
+                        continue;
+                    }
+
                     var expiresAt = _tokenCache.GetTokenExpiresAt();
                     var now = DateTime.UtcNow;
 

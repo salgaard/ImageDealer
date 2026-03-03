@@ -256,6 +256,9 @@ public sealed class NamedPipeServer : BackgroundService
         var uploadFailedFolder = string.IsNullOrWhiteSpace(_options.UploadFailedFolder)
             ? _options.FailedFolder
             : _options.UploadFailedFolder;
+        var uploadStagingFailedFolder = string.IsNullOrWhiteSpace(_options.UploadStagingFailedFolder)
+            ? uploadFailedFolder
+            : _options.UploadStagingFailedFolder;
 
         string[] failedProductUpdateKeys = Array.Empty<string>();
         try
@@ -265,8 +268,7 @@ public sealed class NamedPipeServer : BackgroundService
             {
                 var json = File.ReadAllText(failedUpdatesPath);
                 failedProductUpdateKeys =
-                    JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString)
-                    ?? Array.Empty<string>();
+                    JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.StringArray)!;
             }
         }
         catch (Exception ex)
@@ -285,7 +287,8 @@ public sealed class NamedPipeServer : BackgroundService
                 Uploadable = new FolderFiles { Files = GetFiles(_options.UploadableFolder) },
                 Failed = new FolderFiles { Files = GetFiles(_options.FailedFolder) },
                 CompressionFailed = new FolderFiles { Files = GetFiles(compressionFailedFolder) },
-                UploadFailed = new FolderFiles { Files = GetFiles(uploadFailedFolder) }
+                UploadFailed = new FolderFiles { Files = GetFiles(uploadFailedFolder) },
+                UploadStagingFailed = new FolderFiles { Files = GetFiles(uploadStagingFailedFolder) }
             },
             NetworkOnline = _networkHealth.IsOnline,
             LastNetworkCheckUtc = _networkHealth.LastCheckUtc,
