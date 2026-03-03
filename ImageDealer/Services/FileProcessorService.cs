@@ -197,6 +197,13 @@ public sealed class FileProcessorService : IFileProcessorService
             string.IsNullOrWhiteSpace(_options.CompressionFailedFolder)
                 ? _options.FailedFolder
                 : _options.CompressionFailedFolder);
+        var uploadStagingFailedPath = Path.Combine(
+            _options.BasePath,
+            string.IsNullOrWhiteSpace(_options.UploadStagingFailedFolder)
+                ? (string.IsNullOrWhiteSpace(_options.UploadFailedFolder)
+                    ? _options.FailedFolder
+                    : _options.UploadFailedFolder)
+                : _options.UploadStagingFailedFolder);
 
         var batchSw = Stopwatch.StartNew();
 
@@ -294,12 +301,12 @@ public sealed class FileProcessorService : IFileProcessorService
                         return;
                     }
 
-                    var compressedFailedPath = Path.Combine(failedPath, compressedFileName);
+                    var compressedFailedPath = Path.Combine(uploadStagingFailedPath, compressedFileName);
                     try
                     {
                         File.Move(compressedFilePath, compressedFailedPath, overwrite: true);
                         _logger.LogWarning(
-                            "Could not move compressed file {File} from '{Source}' to uploadable '{Destination}' after retries — moved compressed file to compression failed '{FailedPath}'",
+                            "Could not move compressed file {File} from '{Source}' to uploadable '{Destination}' after retries — moved compressed file to upload staging failed '{FailedPath}'",
                             originalFileName,
                             compressedFilePath,
                             uploadableFilePath,
