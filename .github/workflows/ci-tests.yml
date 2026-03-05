@@ -1,0 +1,35 @@
+name: CI - Tests
+
+on:
+  push:
+    branches:
+      - main
+      - master
+      - develop
+      - '*'
+  pull_request:
+    branches:
+      - '*'
+
+jobs:
+  test:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore dependencies
+        run: dotnet restore ImageDealer.slnx
+
+      - name: Run unit tests
+        run: dotnet test ImageDealer.Tests/ImageDealer.Tests.csproj --configuration Debug --no-build
+
+      - name: Run integration tests
+        run: dotnet test ImageDealer.IntegrationTests/ImageDealer.IntegrationTests.csproj --configuration Debug --no-build
+

@@ -1,0 +1,211 @@
+using System.Reflection;
+using System.Text.Json;
+using ImageDealer.Models;
+using ImageDealer.Services;
+using ImageDealer.Services.BackgroundServices;
+using ImageDealer.Tests.TestHelpers;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace ImageDealer.Tests;
+
+public class CompressionAndUploadRetryBackgroundServiceTests
+{
+    private static CompressionRetryBackgroundService CreateCompressionService(ImageDealerConfiguration options)
+    {
+        var controller = new ProcessingControllerService();
+        var logger = NullLogger<CompressionRetryBackgroundService>.Instance;
+        return new CompressionRetryBackgroundService(options, controller, logger);
+    }
+
+    private static UploadStagingRetryBackgroundService CreateUploadStagingService(ImageDealerConfiguration options)
+    {
+        var controller = new ProcessingControllerService();
+        var logger = NullLogger<UploadStagingRetryBackgroundService>.Instance;
+        return new UploadStagingRetryBackgroundService(options, controller, logger);
+    }
+
+    [Fact]
+    public async Task CompressionRetry_HappyPath_MovesFilesAndUpdatesMetadata()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+
+        var failedPath = Path.Combine(basePath, string.IsNullOrWhiteSpace(options.CompressionFailedFolder)
+            ? options.FailedFolder
+            : options.CompressionFailedFolder);
+        var incomingPath = Path.Combine(basePath, options.IncomingFolder);
+
+        Directory.CreateDirectory(failedPath);
+        Directory.CreateDirectory(incomingPath);
+
+        var img1 = Path.Combine(failedPath, "a.jpg");
+        var img2 = Path.Combine(failedPath, "b.png");
+        var txt = Path.Combine(failedPath, "note.txt");
+
+        await File.WriteAllTextAsync(img1, "x");
+        await File.WriteAllTextAsync(img2, "x");
+        await File.WriteAllTextAsync(txt, "x");
+
+        var service = CreateCompressionService(options);
+
+        var method = typeof(CompressionRetryBackgroundService)
+            .GetMethod("RetryFailedCompressionFilesOnceAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(method);
+
+        await (Task)method.Invoke(service, new object[] { CancellationToken.None })!;
+
+        Assert.False(File.Exists(img1));
+        Assert.False(File.Exists(img2));
+        Assert.True(File.Exists(Path.Combine(incomingPath, "a.jpg")));
+        Assert.True(File.Exists(Path.Combine(incomingPath, "b.png")));
+
+        Assert.True(File.Exists(Path.Combine(basePath, options.CompressionRetryMetadataFileName)));
+        var json = await File.ReadAllTextAsync(Path.Combine(basePath, options.CompressionRetryMetadataFileName));
+        var attempts = JsonSerializer.Deserialize<Dictionary<string, int>>(json) ?? new();
+        Assert.True(attempts.TryGetValue("a.jpg", out var aCount));
+        Assert.True(aCount >= 1);
+    }
+
+    [Fact]
+    public async Task CompressionRetry_RespectsMaxRetryAttemptsPerFile()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+
+        var failedPath = Path.Combine(basePath, string.IsNullOrWhiteSpace(options.CompressionFailedFolder)
+            ? options.FailedFolder
+            : options.CompressionFailedFolder);
+        var incomingPath = Path.Combine(basePath, options.IncomingFolder);
+
+        Directory.CreateDirectory(failedPath);
+        Directory.CreateDirectory(incomingPath);
+
+        var img = Path.Combine(failedPath, "max.jpg");
+        await File.WriteAllTextAsync(img, "x");
+
+        var metadataPath = Path.Combine(basePath, options.CompressionRetryMetadataFileName);
+        var existing = new Dictionary<string, int> { ["max.jpg"] = 3 };
+        await File.WriteAllTextAsync(metadataPath, JsonSerializer.Serialize(existing));
+
+        var service = CreateCompressionService(options);
+
+        var loadMethod = typeof(CompressionRetryBackgroundService)
+            .GetMethod("LoadMetadataAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(loadMethod);
+        await (Task)loadMethod.Invoke(service, new object[] { CancellationToken.None })!;
+
+        var retryMethod = typeof(CompressionRetryBackgroundService)
+            .GetMethod("RetryFailedCompressionFilesOnceAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(retryMethod);
+        await (Task)retryMethod.Invoke(service, new object[] { CancellationToken.None })!;
+
+        Assert.True(File.Exists(img));
+        Assert.False(File.Exists(Path.Combine(incomingPath, "max.jpg")));
+    }
+
+    [Fact]
+    public async Task CompressionRetry_NoDirectories_DoesNothingAndDoesNotThrow()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+
+        var service = CreateCompressionService(options);
+
+        var method = typeof(CompressionRetryBackgroundService)
+            .GetMethod("RetryFailedCompressionFilesOnceAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(method);
+
+        await (Task)method.Invoke(service, new object[] { CancellationToken.None })!;
+
+        var metadataPath = Path.Combine(basePath, options.CompressionRetryMetadataFileName);
+        Assert.False(File.Exists(metadataPath));
+    }
+
+    [Fact]
+    public async Task UploadStagingRetry_UsesUploadStagingFolderWhenConfigured()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+
+        var sourcePath = Path.Combine(basePath, options.UploadStagingFailedFolder);
+        var uploadablePath = Path.Combine(basePath, options.UploadableFolder);
+
+        Directory.CreateDirectory(sourcePath);
+        Directory.CreateDirectory(uploadablePath);
+
+        var img1 = Path.Combine(sourcePath, "u1.jpg");
+        var txt = Path.Combine(sourcePath, "skip.txt");
+
+        await File.WriteAllTextAsync(img1, "x");
+        await File.WriteAllTextAsync(txt, "x");
+
+        var service = CreateUploadStagingService(options);
+
+        var method = typeof(UploadStagingRetryBackgroundService)
+            .GetMethod("MoveUploadStagingFailedFilesOnceAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(method);
+
+        await (Task)method.Invoke(service, new object[] { CancellationToken.None })!;
+
+        Assert.False(File.Exists(img1));
+        Assert.True(File.Exists(Path.Combine(uploadablePath, "u1.jpg")));
+        Assert.True(File.Exists(txt));
+    }
+
+    [Fact]
+    public async Task UploadStagingRetry_FallsBackToUploadFailedFolderWhenStagingNotSet()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+        options.UploadStagingFailedFolder = string.Empty;
+        options.UploadFailedFolder = "upload-failed";
+
+        var sourcePath = Path.Combine(basePath, options.UploadFailedFolder);
+        var uploadablePath = Path.Combine(basePath, options.UploadableFolder);
+
+        Directory.CreateDirectory(sourcePath);
+        Directory.CreateDirectory(uploadablePath);
+
+        var img1 = Path.Combine(sourcePath, "from-upload-failed.jpg");
+        await File.WriteAllTextAsync(img1, "x");
+
+        var service = CreateUploadStagingService(options);
+
+        var method = typeof(UploadStagingRetryBackgroundService)
+            .GetMethod("MoveUploadStagingFailedFilesOnceAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(method);
+
+        await (Task)method.Invoke(service, new object[] { CancellationToken.None })!;
+
+        Assert.False(File.Exists(img1));
+        Assert.True(File.Exists(Path.Combine(uploadablePath, "from-upload-failed.jpg")));
+    }
+
+    [Fact]
+    public async Task UploadStagingRetry_MissingSourceOrDestinationFolders_NoMoves()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+
+        var sourcePath = Path.Combine(basePath, options.UploadStagingFailedFolder);
+        var uploadablePath = Path.Combine(basePath, options.UploadableFolder);
+
+        // Only create source, not destination
+        Directory.CreateDirectory(sourcePath);
+
+        var img1 = Path.Combine(sourcePath, "u1.jpg");
+        await File.WriteAllTextAsync(img1, "x");
+
+        var service = CreateUploadStagingService(options);
+
+        var method = typeof(UploadStagingRetryBackgroundService)
+            .GetMethod("MoveUploadStagingFailedFilesOnceAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(method);
+
+        await (Task)method.Invoke(service, new object[] { CancellationToken.None })!;
+
+        Assert.True(File.Exists(img1));
+        Assert.False(Directory.Exists(uploadablePath));
+    }
+}
+

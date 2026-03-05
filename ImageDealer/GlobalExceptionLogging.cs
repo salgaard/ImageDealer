@@ -17,10 +17,7 @@ internal static class GlobalExceptionLogging
         {
             try
             {
-                var ex = e.ExceptionObject as Exception;
-                var message = $"[UNHANDLED] {DateTimeOffset.UtcNow:o} IsTerminating={e.IsTerminating} Exception={ex}";
-                Directory.CreateDirectory(Path.GetDirectoryName(unhandledLogPath)!);
-                File.AppendAllLines(unhandledLogPath, new[] { message });
+                LogUnhandled(unhandledLogPath, e);
             }
             catch
             {
@@ -32,9 +29,7 @@ internal static class GlobalExceptionLogging
         {
             try
             {
-                var message = $"[UNOBSERVED] {DateTimeOffset.UtcNow:o} Exception={e.Exception}";
-                Directory.CreateDirectory(Path.GetDirectoryName(unhandledLogPath)!);
-                File.AppendAllLines(unhandledLogPath, new[] { message });
+                LogUnobserved(unhandledLogPath, e);
             }
             catch
             {
@@ -42,6 +37,21 @@ internal static class GlobalExceptionLogging
 
             e.SetObserved();
         };
+    }
+
+    internal static void LogUnhandled(string unhandledLogPath, UnhandledExceptionEventArgs e)
+    {
+        var ex = e.ExceptionObject as Exception;
+        var message = $"[UNHANDLED] {DateTimeOffset.UtcNow:o} IsTerminating={e.IsTerminating} Exception={ex}";
+        Directory.CreateDirectory(Path.GetDirectoryName(unhandledLogPath)!);
+        File.AppendAllLines(unhandledLogPath, new[] { message });
+    }
+
+    internal static void LogUnobserved(string unhandledLogPath, UnobservedTaskExceptionEventArgs e)
+    {
+        var message = $"[UNOBSERVED] {DateTimeOffset.UtcNow:o} Exception={e.Exception}";
+        Directory.CreateDirectory(Path.GetDirectoryName(unhandledLogPath)!);
+        File.AppendAllLines(unhandledLogPath, new[] { message });
     }
 }
 

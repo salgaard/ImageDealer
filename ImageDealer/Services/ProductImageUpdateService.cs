@@ -3,8 +3,11 @@ using Shared.Contracts.Requests;
 using Shared.Contracts.Responses;
 using Shared.Results;
 using Shared.Serialization;
+using System.Net.Http;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text.Json;
+using System.IO;
 
 namespace ImageDealer.Services
 {
@@ -114,10 +117,35 @@ namespace ImageDealer.Services
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error updating product images for {Count} keys", s3Keys.Count);
+                var errorCode = ClassifyException(ex);
                 return OperationResult<UpdateProductImagesResponse>.Failure(
-                    "Unexpected",
+                    errorCode,
                     ex.Message);
             }
+        }
+
+        private static string ClassifyException(Exception ex)
+        {
+            // Unwrap inner exceptions to find the most relevant network/timeout cause
+            while (ex.InnerException is { } inner &&
+                   (ex is AggregateException ||
+                    ex is HttpRequestException ||
+                    ex is TaskCanceledException ||
+                    ex is IOException))
+            {
+                ex = inner;
+            }
+
+            if (ex is TaskCanceledException || ex is TimeoutException)
+                return "Timeout";
+
+            if (ex is HttpRequestException)
+                return "Network";
+
+            if (ex is IOException || ex is SocketException)
+                return "Network";
+
+            return "Unexpected";
         }
     }
 }

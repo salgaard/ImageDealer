@@ -1,0 +1,37 @@
+using ImageDealer.Models;
+
+namespace ImageDealer.IntegrationTests.TestHelpers;
+
+internal static class ImageDealerTestConfig
+{
+    public static string CreateTempBasePath()
+        => Path.Combine(Path.GetTempPath(), "ImageDealerIntegrationTests", Guid.NewGuid().ToString("N"));
+
+    public static ImageDealerConfiguration CreateDefaultOptions(string basePath)
+    {
+        Directory.CreateDirectory(basePath);
+
+        return new ImageDealerConfiguration
+        {
+            BasePath = basePath,
+            IncomingFolder = "incoming",
+            FailedFolder = "failed",
+            UploadableFolder = "uploadable",
+            CompressionFailedFolder = "compression-failed",
+            UploadFailedFolder = "upload-failed",
+            UploadStagingFailedFolder = "upload-staging-failed",
+            PendingProductUpdatesFileName = "pending.json",
+            FailedProductUpdatesFileName = "failed.json",
+            ProductUpdateAttemptsFileName = "attempts.json",
+            DeadLetterProductUpdatesFileName = "deadletter.json",
+            CompressionRetryMetadataFileName = "compression-retries.json",
+            ProductUpdateBatchSize = 10,
+            ProductUpdateFlushIntervalMs = 100,
+            ProductUpdateMaxRetries = 1,
+            ProductUpdateRetryBaseDelayMs = 10,
+            ProductUpdateMaxLifetimeAttempts = 3,
+            MaxConsecutiveFailuresBeforeEscalation = 3
+        };
+    }
+}
+

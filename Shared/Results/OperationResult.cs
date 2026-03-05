@@ -54,7 +54,7 @@ namespace Shared.Results
         public static OperationResult<T> Success(T value) =>
             new(true, value, null, null, null);
 
-        public static OperationResult<T> Failure(
+        public static new OperationResult<T> Failure(
             string errorCode,
             string? errorMessage = null,
             HttpStatusCode? statusCode = null)

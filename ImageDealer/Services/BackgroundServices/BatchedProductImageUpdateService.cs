@@ -576,6 +576,7 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
         {
             _logger.LogError(ex, "Failed to persist pending product update keys to disk: {Keys}",
                 string.Join(", ", keys));
+            throw;
         }
     }
 
@@ -667,18 +668,25 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
         {
             try
             {
-                await File.WriteAllTextAsync(path, json);
+                // Explicitly allow concurrent readers while we write these small JSON payloads.
+                using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read);
+                using var writer = new StreamWriter(stream);
+                await writer.WriteAsync(json);
+                await writer.FlushAsync();
                 return;
             }
             catch (IOException) when (attempt < maxAttempts)
             {
-                // Likely a transient sharing violation (file briefly opened by another process)
+                // Likely a transient sharing violation; back off briefly and retry.
                 await Task.Delay(initialDelayMs * attempt);
             }
         }
 
-        // If we get here, last attempt threw and we let it bubble up
-        await File.WriteAllTextAsync(path, json);
+        // Final attempt; let any IOException propagate so callers can log appropriately.
+        using var finalStream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read);
+        using var finalWriter = new StreamWriter(finalStream);
+        await finalWriter.WriteAsync(json);
+        await finalWriter.FlushAsync();
     }
 
 }

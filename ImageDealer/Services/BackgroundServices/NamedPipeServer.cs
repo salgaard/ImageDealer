@@ -263,39 +263,47 @@ public sealed class NamedPipeServer : BackgroundService
         string[] pendingProductUpdateKeys = Array.Empty<string>();
         string[] failedProductUpdateKeys = Array.Empty<string>();
         string[] deadLetterProductUpdateKeys = Array.Empty<string>();
-        try
+
+        string[] ReadProductUpdateKeys(string path)
         {
-            var pendingUpdatesPath = Path.Combine(_options.BasePath, "pending-product-updates.json");
-            if (File.Exists(pendingUpdatesPath))
+            const int maxAttempts = 3;
+
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
             {
-                var pendingJson = File.ReadAllText(pendingUpdatesPath);
-                pendingProductUpdateKeys =
-                    JsonSerializer.Deserialize(pendingJson, SharedJsonSerializerContext.Default.StringArray)
-                    ?? Array.Empty<string>();
+                try
+                {
+                    if (!File.Exists(path))
+                        return Array.Empty<string>();
+
+                    var json = File.ReadAllText(path);
+                    return JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.StringArray)
+                           ?? Array.Empty<string>();
+                }
+                catch (IOException ex) when (attempt < maxAttempts)
+                {
+                    _logger.LogDebug(ex,
+                        "Transient IO error reading product update keys from {Path} (attempt {Attempt})",
+                        path, attempt);
+                    Thread.Sleep(10 * attempt);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Error reading product update keys from {Path}", path);
+                    return Array.Empty<string>();
+                }
             }
 
-            var failedUpdatesPath = Path.Combine(_options.BasePath, "failed-product-updates.json");
-            if (File.Exists(failedUpdatesPath))
-            {
-                var failedJson = File.ReadAllText(failedUpdatesPath);
-                failedProductUpdateKeys =
-                    JsonSerializer.Deserialize(failedJson, SharedJsonSerializerContext.Default.StringArray)
-                    ?? Array.Empty<string>();
-            }
+            return Array.Empty<string>();
+        }
 
-            var deadLetterUpdatesPath = Path.Combine(_options.BasePath, "dead-letter-product-updates.json");
-            if (File.Exists(deadLetterUpdatesPath))
-            {
-                var deadJson = File.ReadAllText(deadLetterUpdatesPath);
-                deadLetterProductUpdateKeys =
-                    JsonSerializer.Deserialize(deadJson, SharedJsonSerializerContext.Default.StringArray)
-                    ?? Array.Empty<string>();
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Error reading product update keys");
-        }
+        var pendingUpdatesPath = Path.Combine(_options.BasePath, "pending-product-updates.json");
+        pendingProductUpdateKeys = ReadProductUpdateKeys(pendingUpdatesPath);
+
+        var failedUpdatesPath = Path.Combine(_options.BasePath, "failed-product-updates.json");
+        failedProductUpdateKeys = ReadProductUpdateKeys(failedUpdatesPath);
+
+        var deadLetterUpdatesPath = Path.Combine(_options.BasePath, "dead-letter-product-updates.json");
+        deadLetterProductUpdateKeys = ReadProductUpdateKeys(deadLetterUpdatesPath);
 
         int compressionRetryFailures = 0;
         int uploadStagingRetryFailures = 0;
