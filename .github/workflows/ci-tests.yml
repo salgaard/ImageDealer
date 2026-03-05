@@ -28,8 +28,8 @@ jobs:
         run: dotnet restore ImageDealer.slnx
 
       - name: Run unit tests
-        run: dotnet test ImageDealer.Tests/ImageDealer.Tests.csproj --configuration Debug --no-build
+        run: dotnet test ImageDealer.Tests/ImageDealer.Tests.csproj --configuration Debug
 
       - name: Run integration tests
-        run: dotnet test ImageDealer.IntegrationTests/ImageDealer.IntegrationTests.csproj --configuration Debug --no-build
+        run: dotnet test ImageDealer.IntegrationTests/ImageDealer.IntegrationTests.csproj --configuration Debug
 

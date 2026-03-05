@@ -5,6 +5,7 @@
   </Folder>
   <Folder Name="/Solution Items/.github/" />
   <Folder Name="/Solution Items/.github/workflows/">
+    <File Path=".github/workflows/ci-tests.yml" />
     <File Path=".github/workflows/publish_shared_nuget.yml" />
   </Folder>
   <Folder Name="/Solution Items/Lectures/">
