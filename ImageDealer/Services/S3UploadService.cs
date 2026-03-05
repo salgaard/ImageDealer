@@ -1,6 +1,7 @@
 using ImageDealer.Models;
 using System;
 using System.Net.Http;
+using ImageDealer.Services.BackgroundServices;
 
 namespace ImageDealer.Services
 {
@@ -14,18 +15,34 @@ namespace ImageDealer.Services
         private readonly HttpClient _httpClient;
         private readonly IS3UrlService _s3PresignedUrlService;
         private readonly ILogger<S3UploadService> _logger;
+        private readonly INetworkHealthService _networkHealth;
 
-        public S3UploadService(HttpClient httpClient, IS3UrlService s3PresignedUrlService, ILogger<S3UploadService> logger)
+        public S3UploadService(
+            HttpClient httpClient,
+            IS3UrlService s3PresignedUrlService,
+            ILogger<S3UploadService> logger,
+            INetworkHealthService networkHealth)
         {
             _httpClient = httpClient;
             _s3PresignedUrlService = s3PresignedUrlService;
             _logger = logger;
+            _networkHealth = networkHealth;
         }
 
         public async Task<UploadResult> UploadImageAsync(string filePath, string fileName, CancellationToken cancellationToken)
         {
             try
             {
+                if (!_networkHealth.IsOnline)
+                {
+                    _logger.LogWarning("Network offline — fast-failing upload for {FileName} with NetworkUnavailable", fileName);
+                    return new UploadResult
+                    {
+                        Success = false,
+                        FailureReason = UploadFailureReason.NetworkUnavailable
+                    };
+                }
+
                 var presignedPost = await _s3PresignedUrlService.GetPresignedPostAsync(cancellationToken);
                 if (presignedPost == null)
                 {

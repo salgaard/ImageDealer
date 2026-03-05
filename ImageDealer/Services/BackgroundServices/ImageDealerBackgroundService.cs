@@ -93,7 +93,7 @@ namespace ImageDealer.Services
                 while (nextBatch.Any() && _processingController.IsAutoEnabled && !stoppingToken.IsCancellationRequested)
                 {
                     await _fileProcessor.CompressBatchAsync(nextBatch, stoppingToken);
-                    _statusNotifier.RequestStatusUpdateIfNeeded();
+                    _statusNotifier.RequestStatusUpdate();
 
                     if (_options.CompressionBatchDelayMs > 0)
                         await Task.Delay(_options.CompressionBatchDelayMs, stoppingToken);

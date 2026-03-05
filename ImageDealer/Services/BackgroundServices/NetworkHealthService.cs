@@ -6,7 +6,7 @@ using ImageDealer.Models;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-namespace ImageDealer.Services;
+namespace ImageDealer.Services.BackgroundServices;
 
 public interface INetworkHealthService
 {
@@ -21,7 +21,8 @@ public sealed class NetworkHealthService : BackgroundService, INetworkHealthServ
     private readonly ImageDealerConfiguration _options;
     private readonly ILogger<NetworkHealthService> _logger;
 
-    private volatile bool _isOnline = true;
+    // Start conservatively as OFFLINE until we have a confirmed successful probe.
+    private volatile bool _isOnline = false;
     private DateTimeOffset? _lastCheckUtc;
     private int _consecutiveFailures;
 

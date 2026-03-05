@@ -1,9 +1,10 @@
-﻿using ImageDealer.Models;
+using ImageDealer.Models;
 using ImageDealer.Models.Keycloak;
 using JWT;
 using JWT.Serializers;
 using Shared.Contracts.Responses;
 using Shared.Serialization;
+using ImageDealer.Services.BackgroundServices;
 using System.Net.Http.Json;
 
 namespace ImageDealer.Services
@@ -17,18 +18,37 @@ namespace ImageDealer.Services
     {
         private readonly HttpClient _httpClient;
         private readonly ILogger<S3UrlService> _logger;
+        private readonly INetworkHealthService _networkHealth;
+        private bool _loggedOfflineForCurrentPeriod;
         private S3PresignedPost? _cachedPresignedPost;
         private DateTime _presignedPostExpiresAt = DateTime.MinValue;
         private readonly SemaphoreSlim _cacheLock = new(1, 1);
 
-        public S3UrlService(HttpClient httpClient, ILogger<S3UrlService> logger)
+        public S3UrlService(HttpClient httpClient, ILogger<S3UrlService> logger, INetworkHealthService networkHealth)
         {
             _httpClient = httpClient;
             _logger = logger;
+            _networkHealth = networkHealth;
         }
 
         public async Task<S3PresignedPost?> GetPresignedPostAsync(CancellationToken cancellationToken)
         {
+            if (!_networkHealth.IsOnline)
+            {
+                if (!_loggedOfflineForCurrentPeriod)
+                {
+                    _loggedOfflineForCurrentPeriod = true;
+                    _logger.LogWarning("Network offline — skipping presigned POST URL fetch until connectivity is restored");
+                }
+
+                return null;
+            }
+            else if (_loggedOfflineForCurrentPeriod)
+            {
+                // Reset once we detect the network is back.
+                _loggedOfflineForCurrentPeriod = false;
+            }
+
             if (_cachedPresignedPost != null && DateTime.UtcNow < _presignedPostExpiresAt.AddMinutes(-5))
                 return _cachedPresignedPost;
 

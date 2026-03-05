@@ -109,17 +109,31 @@
             </ListBox>
         </GroupBox>
 
-        <!-- Failed product updates -->
-        <GroupBox Header="Failed product updates (S3 keys)" Grid.Row="2" Margin="6,8,6,0" HorizontalAlignment="Right" Width="350">
-            <ListBox x:Name="FailedProductUpdatesList"
-                     Height="80"
-                     ScrollViewer.VerticalScrollBarVisibility="Auto">
-                <ListBox.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <VirtualizingStackPanel VirtualizationMode="Recycling"/>
-                    </ItemsPanelTemplate>
-                </ListBox.ItemsPanel>
-            </ListBox>
+        <!-- Product updates: pending + failed -->
+        <GroupBox Header="Product updates (pending / failed)" Grid.Row="2" Margin="6,8,6,0" HorizontalAlignment="Right" Width="350">
+            <StackPanel>
+                <TextBlock Text="Pending" FontWeight="Bold" Margin="0,0,0,2"/>
+                <ListBox x:Name="PendingProductUpdatesList"
+                         Height="60"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                </ListBox>
+
+                <TextBlock Text="Failed" FontWeight="Bold" Margin="0,8,0,2"/>
+                <ListBox x:Name="FailedProductUpdatesList"
+                         Height="60"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListBox.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                        </ItemsPanelTemplate>
+                    </ListBox.ItemsPanel>
+                </ListBox>
+            </StackPanel>
         </GroupBox>
     </Grid>
 </Window>

@@ -1,4 +1,5 @@
-﻿using ImageDealer.Models.Keycloak;
+using ImageDealer.Models.Keycloak;
+using ImageDealer.Services.BackgroundServices;
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -18,6 +19,7 @@ namespace ImageDealer.Services
         private readonly IKeycloakService _keycloakService;
         private readonly KeycloakConfiguration _options;
         private readonly ILogger<KeycloakTokenCache> _logger;
+        private readonly INetworkHealthService _networkHealth;
         private readonly SemaphoreSlim _semaphore = new(1, 1);
 
         private TokenResponse? _currentToken;
@@ -26,15 +28,23 @@ namespace ImageDealer.Services
         public KeycloakTokenCache(
             IKeycloakService keycloakService,
             KeycloakConfiguration options,
-            ILogger<KeycloakTokenCache> logger)
+            ILogger<KeycloakTokenCache> logger,
+            INetworkHealthService networkHealth)
         {
             _keycloakService = keycloakService;
             _options = options;
             _logger = logger;
+            _networkHealth = networkHealth;
         }
 
         public async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken = default)
         {
+            if (!_networkHealth.IsOnline)
+            {
+                _logger.LogWarning("Network offline — delaying Keycloak access token retrieval until connectivity is restored");
+                await _networkHealth.WaitForOnlineAsync(cancellationToken);
+            }
+
             await _semaphore.WaitAsync(cancellationToken);
             try
             {
@@ -87,6 +97,12 @@ namespace ImageDealer.Services
 
             try
             {
+                if (!_networkHealth.IsOnline)
+                {
+                    _logger.LogWarning("Network offline — delaying Keycloak token refresh until connectivity is restored");
+                    await _networkHealth.WaitForOnlineAsync(cancellationToken);
+                }
+
                 _logger.LogInformation("Refreshing token");
 
                 var token = await _keycloakService.RefreshTokenAsync(
@@ -109,6 +125,11 @@ namespace ImageDealer.Services
         {
             try
             {
+                if (!_networkHealth.IsOnline)
+                {
+                    _logger.LogWarning("Network offline — delaying Keycloak authentication until connectivity is restored");
+                    await _networkHealth.WaitForOnlineAsync(cancellationToken);
+                }
 
                 var token = await _keycloakService.AuthenticateAsync(
                     _options.Username,

@@ -87,7 +87,10 @@ builder.Services.AddHttpClient<IS3UrlService, S3UrlService>()
     .ConfigureHttpClient(client =>
     {
         client.BaseAddress = new Uri(builder.Configuration["Api:BaseAddress"] + builder.Configuration["Api:S3UrlEndpoint"]);
-        client.Timeout = TimeSpan.FromSeconds(30);
+        client.Timeout = TimeSpan.FromSeconds(
+            builder.Configuration.GetValue<int?>("ImageDealer:UploadHttpTimeoutSeconds") is { } uploadTimeout && uploadTimeout > 0
+                ? uploadTimeout
+                : 10);
     });
 
 builder.Services.AddHttpClient<IProductImageUpdateService, ProductImageUpdateService>()
@@ -95,13 +98,19 @@ builder.Services.AddHttpClient<IProductImageUpdateService, ProductImageUpdateSer
     .ConfigureHttpClient(client =>
     {
         client.BaseAddress = new Uri(builder.Configuration["Api:BaseAddress"] + builder.Configuration["Api:ProductsEndpoint"]);
-        client.Timeout = TimeSpan.FromSeconds(30);
+        client.Timeout = TimeSpan.FromSeconds(
+            builder.Configuration.GetValue<int?>("ImageDealer:ProductUpdateHttpTimeoutSeconds") is { } productTimeout && productTimeout > 0
+                ? productTimeout
+                : 15);
     });
 
 builder.Services.AddHttpClient<IS3UploadService, S3UploadService>()
     .ConfigureHttpClient(client =>
     {
-        client.Timeout = TimeSpan.FromSeconds(30);
+        client.Timeout = TimeSpan.FromSeconds(
+            builder.Configuration.GetValue<int?>("ImageDealer:UploadHttpTimeoutSeconds") is { } uploadTimeout && uploadTimeout > 0
+                ? uploadTimeout
+                : 10);
     });
 
 builder.Services.AddHttpClient("NetworkHealth")

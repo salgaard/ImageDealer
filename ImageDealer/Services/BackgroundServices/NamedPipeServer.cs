@@ -260,20 +260,31 @@ public sealed class NamedPipeServer : BackgroundService
             ? uploadFailedFolder
             : _options.UploadStagingFailedFolder;
 
+        string[] pendingProductUpdateKeys = Array.Empty<string>();
         string[] failedProductUpdateKeys = Array.Empty<string>();
         try
         {
+            var pendingUpdatesPath = Path.Combine(_options.BasePath, "pending-product-updates.json");
+            if (File.Exists(pendingUpdatesPath))
+            {
+                var pendingJson = File.ReadAllText(pendingUpdatesPath);
+                pendingProductUpdateKeys =
+                    JsonSerializer.Deserialize(pendingJson, SharedJsonSerializerContext.Default.StringArray)
+                    ?? Array.Empty<string>();
+            }
+
             var failedUpdatesPath = Path.Combine(_options.BasePath, "failed-product-updates.json");
             if (File.Exists(failedUpdatesPath))
             {
-                var json = File.ReadAllText(failedUpdatesPath);
+                var failedJson = File.ReadAllText(failedUpdatesPath);
                 failedProductUpdateKeys =
-                    JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.StringArray)!;
+                    JsonSerializer.Deserialize(failedJson, SharedJsonSerializerContext.Default.StringArray)
+                    ?? Array.Empty<string>();
             }
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Error reading failed product update keys");
+            _logger.LogWarning(ex, "Error reading product update keys");
         }
 
         var status = new StatusResponse
@@ -292,6 +303,7 @@ public sealed class NamedPipeServer : BackgroundService
             },
             NetworkOnline = _networkHealth.IsOnline,
             LastNetworkCheckUtc = _networkHealth.LastCheckUtc,
+            PendingProductUpdateKeys = pendingProductUpdateKeys,
             FailedProductUpdateKeys = failedProductUpdateKeys
         };
 

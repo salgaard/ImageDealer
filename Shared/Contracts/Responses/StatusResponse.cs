@@ -14,6 +14,7 @@ namespace Shared.Contracts.Responses
         public bool NetworkOnline { get; set; }
         public DateTimeOffset? LastNetworkCheckUtc { get; set; }
 
+        public string[] PendingProductUpdateKeys { get; set; } = Array.Empty<string>();
         public string[] FailedProductUpdateKeys { get; set; } = Array.Empty<string>();
     }
 
