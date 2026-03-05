@@ -1,5 +1,7 @@
 using ImageDealer.Models;
 using Shared.Contracts.Requests;
+using Shared.Contracts.Responses;
+using Shared.Results;
 using Shared.Serialization;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -9,6 +11,14 @@ namespace ImageDealer.Services
     public interface IProductImageUpdateService
     {
         Task<bool> UpdateProductImagesBatchAsync(List<string> s3Keys, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// New result-based API that returns rich success/error information
+        /// while preserving existing logging side effects.
+        /// </summary>
+        Task<OperationResult<UpdateProductImagesResponse>> UpdateProductImagesBatchAsyncResult(
+            List<string> s3Keys,
+            CancellationToken cancellationToken);
     }
 
     public sealed class ProductImageUpdateService : IProductImageUpdateService
@@ -23,6 +33,14 @@ namespace ImageDealer.Services
         }
 
         public async Task<bool> UpdateProductImagesBatchAsync(List<string> s3Keys, CancellationToken cancellationToken)
+        {
+            var result = await UpdateProductImagesBatchAsyncResult(s3Keys, cancellationToken);
+            return result.IsSuccess;
+        }
+
+        public async Task<OperationResult<UpdateProductImagesResponse>> UpdateProductImagesBatchAsyncResult(
+            List<string> s3Keys,
+            CancellationToken cancellationToken)
         {
             try
             {
@@ -47,41 +65,58 @@ namespace ImageDealer.Services
                         "Failed to update product images: {StatusCode} - {Message}",
                         response.StatusCode,
                         error?.Message ?? "Unknown error");
-                    return false;
+
+                    var statusCode = (int)response.StatusCode;
+                    var isClientError = statusCode is >= 400 and < 500;
+                    var errorCode = isClientError ? "Validation" : "ServerError";
+
+                    return OperationResult<UpdateProductImagesResponse>.Failure(
+                        errorCode,
+                        error?.Message ?? $"HTTP {(int)response.StatusCode}",
+                        response.StatusCode);
                 }
 
-                var result = await response.Content.ReadFromJsonAsync(
+                var apiResult = await response.Content.ReadFromJsonAsync(
                     SharedJsonSerializerContext.Default.UpdateProductImagesResponse,
                     cancellationToken);
 
-                if (result == null)
+                if (apiResult == null)
                 {
                     _logger.LogError("Received null response from API");
-                    return false;
+                    return OperationResult<UpdateProductImagesResponse>.Failure(
+                        "Unexpected",
+                        "Received null response from API");
                 }
 
-                if (result.IsPartialSuccess)
+                if (apiResult.IsPartialSuccess)
                 {
                     _logger.LogWarning(
                         "Partial success updating product images: {Successful}/{Total} succeeded. Errors: {Errors}",
-                        result.Successful,
-                        result.GroupsProcessed,
-                        string.Join(", ", result.Errors ?? new List<string>()));
+                        apiResult.Successful,
+                        apiResult.GroupsProcessed,
+                        string.Join(", ", apiResult.Errors ?? new List<string>()));
                 }
                 else
                 {
                     _logger.LogInformation(
                         "Successfully updated product images: {Message}, Affected rows: {Rows}",
-                        result.Message,
-                        result.AffectedRows);
+                        apiResult.Message,
+                        apiResult.AffectedRows);
                 }
 
-                return result.IsSuccess || result.IsPartialSuccess;
+                var isSuccess = apiResult.IsSuccess || apiResult.IsPartialSuccess;
+                return isSuccess
+                    ? OperationResult<UpdateProductImagesResponse>.Success(apiResult)
+                    : OperationResult<UpdateProductImagesResponse>.Failure(
+                        "Unexpected",
+                        apiResult.Message ?? "Update reported failure without explicit error code");
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error updating product images for {Count} keys", s3Keys.Count);
-                return false;
+                return OperationResult<UpdateProductImagesResponse>.Failure(
+                    "Unexpected",
+                    ex.Message);
             }
         }
     }

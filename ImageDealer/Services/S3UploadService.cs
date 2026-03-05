@@ -1,4 +1,5 @@
 using ImageDealer.Models;
+using Shared.Results;
 using System;
 using System.Net.Http;
 using ImageDealer.Services.BackgroundServices;
@@ -43,10 +44,26 @@ namespace ImageDealer.Services
                     };
                 }
 
-                var presignedPost = await _s3PresignedUrlService.GetPresignedPostAsync(cancellationToken);
-                if (presignedPost == null)
+                var presignedResult = await _s3PresignedUrlService.GetPresignedPostResultAsync(cancellationToken);
+                if (!presignedResult.IsSuccess || presignedResult.Value == null)
                 {
-                    _logger.LogWarning("Could not obtain presigned POST URL for upload");
+                    var code = presignedResult.ErrorCode ?? "Unknown";
+
+                    if (string.Equals(code, "ClientError", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _logger.LogError("Presigned POST URL request returned client error for {FileName}: {Error}", fileName, presignedResult.ErrorMessage);
+                        return new UploadResult
+                        {
+                            Success = false,
+                            FailureReason = UploadFailureReason.PresignedUrlError
+                        };
+                    }
+
+                    _logger.LogWarning("Could not obtain presigned POST URL for upload for {FileName}: {ErrorCode} - {ErrorMessage}",
+                        fileName,
+                        code,
+                        presignedResult.ErrorMessage);
+
                     return new UploadResult
                     {
                         Success = false,
@@ -67,7 +84,7 @@ namespace ImageDealer.Services
                 using var fileStream = File.OpenRead(filePath);
                 using var content = new MultipartFormDataContent();
                 string? s3Key = null;
-                foreach (var field in presignedPost.Fields)
+                foreach (var field in presignedResult.Value.Fields)
                 {
                     if (field.Key.Equals("key", StringComparison.OrdinalIgnoreCase))
                     {
@@ -87,7 +104,7 @@ namespace ImageDealer.Services
                 HttpResponseMessage response;
                 try
                 {
-                    response = await _httpClient.PostAsync(presignedPost.Url, content, cancellationToken);
+                    response = await _httpClient.PostAsync(presignedResult.Value.Url, content, cancellationToken);
                 }
                 catch (HttpRequestException ex)
                 {

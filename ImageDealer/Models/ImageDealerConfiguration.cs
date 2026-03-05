@@ -29,6 +29,14 @@ namespace ImageDealer.Models
         public int ProductUpdateMaxRetries { get; set; } = 3;
         public int ProductUpdateRetryBaseDelayMs { get; set; } = 2000;
         public bool EnablePerformanceLogging { get; set; } = true;
+        public int ProductUpdateMaxLifetimeAttempts { get; set; } = 20;
+        public int MaxConsecutiveFailuresBeforeEscalation { get; set; } = 10;
+        public string PendingProductUpdatesFileName { get; set; } = string.Empty;
+        public string FailedProductUpdatesFileName { get; set; } = string.Empty;
+        public string ProductUpdateAttemptsFileName { get; set; } = string.Empty;
+        public string DeadLetterProductUpdatesFileName { get; set; } = string.Empty;
+        public string CompressionRetryMetadataFileName { get; set; } = string.Empty;
+        public string UnhandledLogFileName { get; set; } = string.Empty;
 
         public int NetworkHealthCheckIntervalSeconds { get; set; } = 30;
         public int NetworkHealthFailureThreshold { get; set; } = 3;

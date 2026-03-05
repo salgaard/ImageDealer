@@ -23,6 +23,7 @@ public sealed class CompressionRetryBackgroundService : BackgroundService
     private readonly string _metadataPath;
     private readonly object _lock = new();
     private Dictionary<string, int> _attempts = new(StringComparer.OrdinalIgnoreCase);
+    private int _consecutiveFailures;
 
     public CompressionRetryBackgroundService(
         ImageDealerConfiguration options,
@@ -32,7 +33,11 @@ public sealed class CompressionRetryBackgroundService : BackgroundService
         _options = options;
         _processingController = processingController;
         _logger = logger;
-        _metadataPath = Path.Combine(_options.BasePath, "compression-retries.json");
+        _metadataPath = Path.Combine(
+            _options.BasePath,
+            string.IsNullOrWhiteSpace(_options.CompressionRetryMetadataFileName)
+                ? "compression-retries.json"
+                : _options.CompressionRetryMetadataFileName);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -49,6 +54,8 @@ public sealed class CompressionRetryBackgroundService : BackgroundService
                 {
                     await RetryFailedCompressionFilesOnceAsync(stoppingToken);
                 }
+
+                _consecutiveFailures = 0;
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -57,6 +64,18 @@ public sealed class CompressionRetryBackgroundService : BackgroundService
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error in CompressionRetryBackgroundService loop");
+                _consecutiveFailures++;
+
+                var escalationThreshold = _options.MaxConsecutiveFailuresBeforeEscalation > 0
+                    ? _options.MaxConsecutiveFailuresBeforeEscalation
+                    : 10;
+
+                if (_consecutiveFailures == escalationThreshold)
+                {
+                    _logger.LogCritical(
+                        "CompressionRetryBackgroundService encountered {Count} consecutive failures — service may be degraded",
+                        _consecutiveFailures);
+                }
             }
 
             try
@@ -71,6 +90,8 @@ public sealed class CompressionRetryBackgroundService : BackgroundService
 
         _logger.LogInformation("CompressionRetryBackgroundService stopping");
     }
+
+        public int GetConsecutiveFailures() => _consecutiveFailures;
 
     private async Task RetryFailedCompressionFilesOnceAsync(CancellationToken ct)
     {

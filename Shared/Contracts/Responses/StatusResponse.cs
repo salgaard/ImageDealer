@@ -16,6 +16,10 @@ namespace Shared.Contracts.Responses
 
         public string[] PendingProductUpdateKeys { get; set; } = Array.Empty<string>();
         public string[] FailedProductUpdateKeys { get; set; } = Array.Empty<string>();
+        public string[] DeadLetterProductUpdateKeys { get; set; } = Array.Empty<string>();
+        public int CompressionRetryConsecutiveFailures { get; set; }
+        public int ProductUpdateConsecutiveFailures { get; set; }
+        public int UploadStagingRetryConsecutiveFailures { get; set; }
     }
 
     public class FolderGroup

@@ -262,6 +262,7 @@ public sealed class NamedPipeServer : BackgroundService
 
         string[] pendingProductUpdateKeys = Array.Empty<string>();
         string[] failedProductUpdateKeys = Array.Empty<string>();
+        string[] deadLetterProductUpdateKeys = Array.Empty<string>();
         try
         {
             var pendingUpdatesPath = Path.Combine(_options.BasePath, "pending-product-updates.json");
@@ -281,10 +282,47 @@ public sealed class NamedPipeServer : BackgroundService
                     JsonSerializer.Deserialize(failedJson, SharedJsonSerializerContext.Default.StringArray)
                     ?? Array.Empty<string>();
             }
+
+            var deadLetterUpdatesPath = Path.Combine(_options.BasePath, "dead-letter-product-updates.json");
+            if (File.Exists(deadLetterUpdatesPath))
+            {
+                var deadJson = File.ReadAllText(deadLetterUpdatesPath);
+                deadLetterProductUpdateKeys =
+                    JsonSerializer.Deserialize(deadJson, SharedJsonSerializerContext.Default.StringArray)
+                    ?? Array.Empty<string>();
+            }
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Error reading product update keys");
+        }
+
+        int compressionRetryFailures = 0;
+        int uploadStagingRetryFailures = 0;
+        int productUpdateFailures = 0;
+        try
+        {
+            // Best-effort: if these services are registered, expose their consecutive failure counts.
+            if (_processingController is { })
+            {
+                // These services are singletons, so resolving from the root service provider is safe here.
+                var services = Program.HostServices;
+                if (services != null)
+                {
+                    var compressionRetry = services.GetService<CompressionRetryBackgroundService>();
+                    compressionRetryFailures = compressionRetry?.GetConsecutiveFailures() ?? 0;
+
+                    var uploadStagingRetry = services.GetService<UploadStagingRetryBackgroundService>();
+                    uploadStagingRetryFailures = uploadStagingRetry?.GetConsecutiveFailures() ?? 0;
+
+                    var productUpdate = services.GetService<BatchedProductImageUpdateService>();
+                    productUpdateFailures = productUpdate?.GetConsecutiveFailures() ?? 0;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to read consecutive failure counters for status");
         }
 
         var status = new StatusResponse
@@ -304,7 +342,11 @@ public sealed class NamedPipeServer : BackgroundService
             NetworkOnline = _networkHealth.IsOnline,
             LastNetworkCheckUtc = _networkHealth.LastCheckUtc,
             PendingProductUpdateKeys = pendingProductUpdateKeys,
-            FailedProductUpdateKeys = failedProductUpdateKeys
+            FailedProductUpdateKeys = failedProductUpdateKeys,
+            DeadLetterProductUpdateKeys = deadLetterProductUpdateKeys,
+            CompressionRetryConsecutiveFailures = compressionRetryFailures,
+            ProductUpdateConsecutiveFailures = productUpdateFailures,
+            UploadStagingRetryConsecutiveFailures = uploadStagingRetryFailures
         };
 
         return JsonSerializer.Serialize(status, SharedJsonSerializerContext.Default.StatusResponse);

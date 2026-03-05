@@ -10,7 +10,8 @@ namespace ImageDealer.Models
         NetworkUnavailable = 1,
         RemoteError = 2,
         FileNotFound = 3,
-        Unknown = 4
+        PresignedUrlError = 4,
+        Unknown = 5
     }
 
     public class UploadResult

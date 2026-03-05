@@ -3,6 +3,7 @@ using ImageDealer.Models.Keycloak;
 using JWT;
 using JWT.Serializers;
 using Shared.Contracts.Responses;
+using Shared.Results;
 using Shared.Serialization;
 using ImageDealer.Services.BackgroundServices;
 using System.Net.Http.Json;
@@ -12,6 +13,12 @@ namespace ImageDealer.Services
     public interface IS3UrlService
     {
         Task<S3PresignedPost?> GetPresignedPostAsync(CancellationToken cancellationToken);
+
+        /// <summary>
+        /// New result-based API that returns rich success/error information
+        /// while preserving existing logging side effects.
+        /// </summary>
+        Task<OperationResult<S3PresignedPost>> GetPresignedPostResultAsync(CancellationToken cancellationToken);
     }
 
     public sealed class S3UrlService : IS3UrlService
@@ -33,6 +40,12 @@ namespace ImageDealer.Services
 
         public async Task<S3PresignedPost?> GetPresignedPostAsync(CancellationToken cancellationToken)
         {
+            var result = await GetPresignedPostResultAsync(cancellationToken);
+            return result.IsSuccess ? result.Value : null;
+        }
+
+        public async Task<OperationResult<S3PresignedPost>> GetPresignedPostResultAsync(CancellationToken cancellationToken)
+        {
             if (!_networkHealth.IsOnline)
             {
                 if (!_loggedOfflineForCurrentPeriod)
@@ -41,7 +54,9 @@ namespace ImageDealer.Services
                     _logger.LogWarning("Network offline — skipping presigned POST URL fetch until connectivity is restored");
                 }
 
-                return null;
+                return OperationResult<S3PresignedPost>.Failure(
+                    "Network",
+                    "Network offline — presigned POST URL fetch skipped");
             }
             else if (_loggedOfflineForCurrentPeriod)
             {
@@ -50,40 +65,53 @@ namespace ImageDealer.Services
             }
 
             if (_cachedPresignedPost != null && DateTime.UtcNow < _presignedPostExpiresAt.AddMinutes(-5))
-                return _cachedPresignedPost;
+                return OperationResult<S3PresignedPost>.Success(_cachedPresignedPost);
 
             await _cacheLock.WaitAsync(cancellationToken);
 
             try
             {
                 if (_cachedPresignedPost != null && DateTime.UtcNow < _presignedPostExpiresAt.AddMinutes(-5))
-                    return _cachedPresignedPost;
+                    return OperationResult<S3PresignedPost>.Success(_cachedPresignedPost);
 
                 var response = await _httpClient.GetAsync("get-upload-url", cancellationToken);
 
                 if (!response.IsSuccessStatusCode)
                 {
                     _logger.LogError("Failed to get presigned URL: {StatusCode}", response.StatusCode);
-                    return null;
+                    var statusCode = (int)response.StatusCode;
+                    var isClientError = statusCode is >= 400 and < 500;
+                    var errorCode = isClientError ? "ClientError" : "ServerError";
+
+                    return OperationResult<S3PresignedPost>.Failure(
+                        errorCode,
+                        $"Failed to get presigned URL: {response.StatusCode}",
+                        response.StatusCode);
                 }
 
                 var result = await response.Content.ReadFromJsonAsync<S3PresignedPost>(
                     SharedJsonSerializerContext.Default.S3PresignedPost,
                     cancellationToken);
-                
+
                 if (result != null)
                 {
                     _cachedPresignedPost = result;
                     _presignedPostExpiresAt = result.ExpiresAtUtc;
                     _logger.LogDebug("Obtained presigned POST URL, expires at {ExpiresAt}", result.ExpiresAtUtc);
+                    return OperationResult<S3PresignedPost>.Success(result);
                 }
 
-                return result;
+                _logger.LogError("Failed to deserialize presigned POST URL response");
+                return OperationResult<S3PresignedPost>.Failure(
+                    "Unexpected",
+                    "Failed to deserialize presigned POST URL response");
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error getting presigned POST URL");
-                return null;
+                return OperationResult<S3PresignedPost>.Failure(
+                    "Unexpected",
+                    ex.Message);
             }
             finally
             {
