@@ -24,6 +24,7 @@ namespace Shared.Contracts.Responses
         public int CompressionRetryConsecutiveFailures { get; set; }
         public int ProductUpdateConsecutiveFailures { get; set; }
         public int UploadStagingRetryConsecutiveFailures { get; set; }
+        public int UploadRetryConsecutiveFailures { get; set; }
     }
 
     /// <summary>
