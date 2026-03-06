@@ -10,17 +10,22 @@ using System.Net.Http.Json;
 
 namespace ImageDealer.Services
 {
+    /// <summary>
+    /// Fetches presigned S3 POST URLs from the ImageDealer API for secure uploads.
+    /// </summary>
     public interface IS3UrlService
     {
-        Task<S3PresignedPost?> GetPresignedPostAsync(CancellationToken cancellationToken);
-
         /// <summary>
-        /// New result-based API that returns rich success/error information
-        /// while preserving existing logging side effects.
+        /// Fetches or returns a cached presigned POST URL with rich success/error result;
+        /// respects network health and skips fetch when offline.
         /// </summary>
         Task<OperationResult<S3PresignedPost>> GetPresignedPostResultAsync(CancellationToken cancellationToken);
     }
 
+    /// <summary>
+    /// Obtains and caches presigned S3 POST URLs from the API, honouring network
+    /// health and returning rich success/error results for upload orchestration.
+    /// </summary>
     public sealed class S3UrlService : IS3UrlService
     {
         private readonly HttpClient _httpClient;
@@ -31,6 +36,7 @@ namespace ImageDealer.Services
         private DateTime _presignedPostExpiresAt = DateTime.MinValue;
         private readonly SemaphoreSlim _cacheLock = new(1, 1);
 
+        /// <summary>Creates the URL service with HTTP client, logger, and network health.</summary>
         public S3UrlService(HttpClient httpClient, ILogger<S3UrlService> logger, INetworkHealthService networkHealth)
         {
             _httpClient = httpClient;
@@ -38,12 +44,10 @@ namespace ImageDealer.Services
             _networkHealth = networkHealth;
         }
 
-        public async Task<S3PresignedPost?> GetPresignedPostAsync(CancellationToken cancellationToken)
-        {
-            var result = await GetPresignedPostResultAsync(cancellationToken);
-            return result.IsSuccess ? result.Value : null;
-        }
-
+        /// <summary>
+        /// Fetches or returns a cached presigned POST URL with rich success/error result;
+        /// respects network health and skips fetch when offline.
+        /// </summary>
         public async Task<OperationResult<S3PresignedPost>> GetPresignedPostResultAsync(CancellationToken cancellationToken)
         {
             if (!_networkHealth.IsOnline)
@@ -60,19 +64,18 @@ namespace ImageDealer.Services
             }
             else if (_loggedOfflineForCurrentPeriod)
             {
-                // Reset once we detect the network is back.
                 _loggedOfflineForCurrentPeriod = false;
             }
 
-            if (_cachedPresignedPost != null && DateTime.UtcNow < _presignedPostExpiresAt.AddMinutes(-5))
-                return OperationResult<S3PresignedPost>.Success(_cachedPresignedPost);
+            if (IsCacheValid())
+                return OperationResult<S3PresignedPost>.Success(_cachedPresignedPost!);
 
             await _cacheLock.WaitAsync(cancellationToken);
 
             try
             {
-                if (_cachedPresignedPost != null && DateTime.UtcNow < _presignedPostExpiresAt.AddMinutes(-5))
-                    return OperationResult<S3PresignedPost>.Success(_cachedPresignedPost);
+                if (IsCacheValid())
+                    return OperationResult<S3PresignedPost>.Success(_cachedPresignedPost!);
 
                 var response = await _httpClient.GetAsync("get-upload-url", cancellationToken);
 
@@ -118,5 +121,11 @@ namespace ImageDealer.Services
                 _cacheLock.Release();
             }
         }
+
+        /// <summary>
+        /// Returns true if the cached presigned POST is still valid (5-minute safety margin before expiry).
+        /// </summary>
+        private bool IsCacheValid() =>
+            _cachedPresignedPost != null && DateTime.UtcNow < _presignedPostExpiresAt.AddMinutes(-5);
     }
 }

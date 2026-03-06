@@ -19,9 +19,6 @@ internal sealed class FakeProductImageUpdateService : IProductImageUpdateService
 
     public List<List<string>> Batches { get; } = new();
 
-    public Task<bool> UpdateProductImagesBatchAsync(List<string> s3Keys, CancellationToken cancellationToken)
-        => Task.FromResult(true);
-
     public Task<OperationResult<Shared.Contracts.Responses.UpdateProductImagesResponse>> UpdateProductImagesBatchAsyncResult(
         List<string> s3Keys,
         CancellationToken cancellationToken)

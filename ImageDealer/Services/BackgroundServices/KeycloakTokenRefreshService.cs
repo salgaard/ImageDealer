@@ -4,12 +4,17 @@ using System.Text;
 
 namespace ImageDealer.Services.BackgroundServices
 {
+    /// <summary>
+    /// Periodically refreshes the Keycloak access token (e.g. at ~80% of lifetime)
+    /// so API calls keep working; waits for network before refreshing when offline.
+    /// </summary>
     public class KeycloakTokenRefreshService : BackgroundService
     {
         private readonly IKeycloakTokenCache _tokenCache;
         private readonly ILogger<KeycloakTokenRefreshService> _logger;
         private readonly INetworkHealthService _networkHealth;
 
+        /// <summary>Creates the token refresh service with token cache and network health.</summary>
         public KeycloakTokenRefreshService(
             IKeycloakTokenCache tokenCache,
             ILogger<KeycloakTokenRefreshService> logger,
@@ -20,14 +25,15 @@ namespace ImageDealer.Services.BackgroundServices
             _networkHealth = networkHealth;
         }
 
+        /// <summary>
+        /// Performs initial auth after a short delay, then periodically refreshes the token at ~80% of lifetime.
+        /// </summary>
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
             _logger.LogInformation("Keycloak Token Refresh Background Service starting...");
 
-            // Initial delay to let the service fully start
             await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
 
-            // Wait for network before initial authentication, if needed
             if (!_networkHealth.IsOnline)
             {
                 _logger.LogWarning("Network offline — delaying initial Keycloak authentication until connectivity is restored");
@@ -42,7 +48,6 @@ namespace ImageDealer.Services.BackgroundServices
                 }
             }
 
-            // Initial authentication
             try
             {
                 _logger.LogInformation("Performing initial authentication...");
@@ -70,20 +75,17 @@ namespace ImageDealer.Services.BackgroundServices
 
                     if (expiresAt == default)
                     {
-                        // No token yet, try to get one
                         _logger.LogWarning("No valid token found, attempting authentication...");
                         await _tokenCache.GetAccessTokenAsync(stoppingToken);
                         await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
                         continue;
                     }
 
-                    // Calculate when to refresh (at 80% of token lifetime)
                     var timeUntilExpiry = expiresAt - now;
                     var refreshTime = timeUntilExpiry * 0.8;
 
                     if (refreshTime.TotalMilliseconds <= 0)
                     {
-                        // Token already needs refresh
                         _logger.LogWarning("Token needs immediate refresh");
                         await _tokenCache.RefreshTokenAsync(stoppingToken);
                     }
@@ -113,12 +115,18 @@ namespace ImageDealer.Services.BackgroundServices
             _logger.LogInformation("Keycloak Token Refresh Background Service stopped");
         }
 
+        /// <summary>
+        /// Logs the start and delegates to base.
+        /// </summary>
         public override Task StartAsync(CancellationToken cancellationToken)
         {
             _logger.LogInformation("Keycloak Refresh Token Background Service is starting");
             return base.StartAsync(cancellationToken);
         }
 
+        /// <summary>
+        /// Logs the stop and delegates to base.
+        /// </summary>
         public override Task StopAsync(CancellationToken cancellationToken)
         {
             _logger.LogInformation("Keycloak Refresh Token Background Service is stopping");

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Buffers.Binary;
 using System.IO;
 using System.Text;
@@ -7,6 +7,10 @@ using System.Threading.Tasks;
 
 namespace Shared.Contracts.NamedPipe;
 
+/// <summary>
+/// Helper around a bidirectional <see cref="Stream"/> that sends and receives
+/// length-prefixed UTF‑8 strings for the named pipe protocol.
+/// </summary>
 public sealed class StreamString
 {
     private static readonly Encoding Encoding = Encoding.UTF8;

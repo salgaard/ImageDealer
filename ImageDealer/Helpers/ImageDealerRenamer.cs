@@ -1,33 +1,29 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
 
 namespace ImageDealer.Helpers
 {
-    // Utility to rename images based on provided data that already exists in hasura.
-    // this is not run anywhere and should be used to help if needed to generate some test image data.
-
+    /// <summary>
+    /// Standalone utility to rename images in a folder to match product data (e.g. from Hasura);
+    /// invoked via --rename-images and used to generate test image data when needed.
+    /// </summary>
     public static class ImageDealerRenamer
     {
+        /// <summary>Renames images in the target folder to match product data (date, lane, cavity).</summary>
         public static void RenameImages()
         {
             string targetDirectory = @"C:\ImageDealerImages\incoming_saved";
 
-            // 1. Get the Raw Data
-            // I have compacted the logic to parse the data you provided.
             var products = ParseProductData();
 
-            // 2. Get the Files
             if (!Directory.Exists(targetDirectory))
             {
                 Console.WriteLine($"Error: Directory not found: {targetDirectory}");
                 return;
             }
 
-            // We get PNG files. 
-            // IMPORTANT: We order them by CreationTime to match the sequence of the data.
-            // If your files are named 1.png, 2.png, you might prefer .OrderBy(f => f.Name)
             var files = new DirectoryInfo(targetDirectory)
                 .GetFiles()
                 .OrderBy(f => f.CreationTime)
@@ -37,7 +33,6 @@ namespace ImageDealer.Helpers
 
             int countToProcess = Math.Min(files.Count, products.Count);
 
-            // 3. Rename Loop
             for (int i = 0; i < countToProcess; i++)
             {
                 try
@@ -45,21 +40,17 @@ namespace ImageDealer.Helpers
                     var file = files[i];
                     var data = products[i];
 
-                    // Sanitize DateTime for Windows Filename (Replace : with _)
                     string safeDate = data.DateTime.Replace(":", "_").Replace("+", "p");
 
-                    // Format: {dateTime}_{laneId}_{cavityId}.png
                     string newFileName = $"{safeDate}_{data.LaneId}_{data.CavityId}{file.Extension}";
                     string newFullPath = Path.Combine(targetDirectory, newFileName);
 
-                    // Check if file already exists to prevent overwriting/errors
                     if (File.Exists(newFullPath))
                     {
                         Console.WriteLine($"[Skipped] Target filename already exists: {newFileName}");
                         continue;
                     }
 
-                    // Perform the rename (Move)
                     file.MoveTo(newFullPath);
                     Console.WriteLine($"[{i + 1}/{countToProcess}] Renamed to: {newFileName}");
                 }
@@ -72,7 +63,6 @@ namespace ImageDealer.Helpers
             Console.WriteLine("Done.");
         }
 
-        // Helper to hold the parsed data
         private class ProductData
         {
             public string LaneId { get; set; } = string.Empty;
@@ -84,8 +74,6 @@ namespace ImageDealer.Helpers
         {
             var list = new List<ProductData>();
 
-            // This is the raw data provided in the prompt.
-            // It is split by double newlines to isolate blocks.
             string rawData = @"
 7
 113
@@ -2285,8 +2273,6 @@ View
 View
 ";
 
-            // Split by a known separator. Based on your text, blocks are separated by empty lines.
-            // We use regex to split by at least two newlines, filtering out empty entries.
             var blocks = Regex.Split(rawData, @"\r?\n\s*\r?\n")
                               .Where(b => !string.IsNullOrWhiteSpace(b))
                               .ToList();
@@ -2296,11 +2282,6 @@ View
                 var lines = block.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                                  .Select(l => l.Trim())
                                  .ToArray();
-
-                // Based on the structure provided:
-                // Line 2: LaneID (e.g., "2" or "1")
-                // Line 3: CavityID (e.g., "4")
-                // Line 4: DateTime (e.g., "2026-02-08T23:59:55.004+00:00")
 
                 if (lines.Length >= 5)
                 {

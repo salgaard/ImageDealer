@@ -1,10 +1,14 @@
-﻿using ImageDealer.Logging;
+using ImageDealer.DevTools.Logging;
 using ImageDealer.Models;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
-namespace ImageDealer.Monitoring;
+namespace ImageDealer.DevTools.Monitoring;
 
+/// <summary>
+/// Samples CPU, memory, GC and thread metrics at a configurable interval and
+/// writes them to the metrics file logger for diagnostics.
+/// </summary>
 public class SystemMetricsBackgroundService : BackgroundService
 {
     private readonly SystemMetricsCollector _collector;
@@ -13,10 +17,10 @@ public class SystemMetricsBackgroundService : BackgroundService
     private readonly TimeSpan _sampleInterval;
 
     public SystemMetricsBackgroundService(
-    SystemMetricsCollector collector,
-    [FromKeyedServices("metrics")] FileLogger fileLogger,
-    ILogger<SystemMetricsBackgroundService> logger,
-    ImageDealerConfiguration options)
+        SystemMetricsCollector collector,
+        FileLogger fileLogger,
+        ILogger<SystemMetricsBackgroundService> logger,
+        ImageDealerConfiguration options)
     {
         _collector = collector;
         _fileLogger = fileLogger;
@@ -24,6 +28,7 @@ public class SystemMetricsBackgroundService : BackgroundService
         _sampleInterval = TimeSpan.FromSeconds(options.MetricsSampleIntervalSeconds);
     }
 
+    /// <summary>Samples metrics at the configured interval and writes to the metrics file logger.</summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation("System metrics monitor starting (interval: {Interval}s)", _sampleInterval.TotalSeconds);

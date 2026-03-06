@@ -1,10 +1,14 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Text.Json.Serialization;
 
 namespace Shared.Contracts.Responses
 {
+    /// <summary>
+    /// Response contract returned from the Products API after a batch image
+    /// update, including counts and optional error details.
+    /// </summary>
     public class UpdateProductImagesResponse
     {
         [JsonPropertyName("message")]

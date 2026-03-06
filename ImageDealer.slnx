@@ -23,6 +23,7 @@
     <File Path="scripts/deploy_script.ps1" />
     <File Path="scripts/reset_script_for_testing_deploy_script.ps1" />
   </Folder>
+  <Project Path="ImageDealer.DevTools/ImageDealer.DevTools.csproj" />
   <Project Path="ImageDealer.IntegrationTests/ImageDealer.IntegrationTests.csproj" />
   <Project Path="ImageDealer.Tests/ImageDealer.Tests.csproj" />
   <Project Path="ImageDealer/ImageDealer.csproj" />

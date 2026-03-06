@@ -1,16 +1,20 @@
 using ImageDealer;
 using ImageDealer.Handlers;
 using ImageDealer.Helpers;
-using ImageDealer.Logging;
 using ImageDealer.Models;
 using ImageDealer.Models.Keycloak;
-using ImageDealer.Monitoring;
 using ImageDealer.Services;
 using ImageDealer.Services.BackgroundServices;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using System.Diagnostics;
 using System.Reflection;
 
+/// <summary>
+/// Application entry point and composition root that configures hosting,
+/// dependency injection, HTTP clients, background services and logging
+/// for the ImageDealer Windows service.
+/// </summary>
 public static partial class Program
 {
     public static IServiceProvider? HostServices { get; set; }
@@ -19,65 +23,53 @@ public static partial class Program
     {
         var builder = Host.CreateApplicationBuilder(args);
 
-        // Early helper for test-only rename scenario
+        // Early exit for standalone rename tool
         if (args is { Length: > 0 } && args.Contains("--rename-images", StringComparer.OrdinalIgnoreCase))
         {
-            // Reuse BasePath + IncomingFolder from configuration to keep behaviour consistent
-            var tempConfig = builder.Configuration.GetSection(ImageDealerConfiguration.SectionName).Get<ImageDealerConfiguration>() ?? new ImageDealerConfiguration();
             ImageDealerRenamer.RenameImages();
             return;
         }
 
+        // Early exit for benchmark modes (loads DevTools via reflection)
+        if (args is { Length: > 0 } && (
+            args.Contains("--benchmark-compress", StringComparer.OrdinalIgnoreCase) ||
+            args.Contains("--benchmark-upload", StringComparer.OrdinalIgnoreCase) ||
+            args.Contains("--benchmark-algorithm", StringComparer.OrdinalIgnoreCase)))
+        {
+            var devToolsPath = Path.Combine(AppContext.BaseDirectory, "ImageDealer.DevTools.dll");
+            var asm = Assembly.LoadFrom(devToolsPath);
+            var type = asm.GetType("ImageDealer.DevTools.DevToolsRunner")
+                ?? throw new InvalidOperationException("DevToolsRunner type not found in ImageDealer.DevTools");
+            var method = type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static)
+                ?? throw new InvalidOperationException("DevToolsRunner.Run method not found");
+            var exitCode = method.Invoke(null, [args]) as int? ?? 1;
+            Environment.Exit(exitCode);
+        }
+
         // Windows Service configuration
-        builder.Services.AddWindowsService(options =>
-        {
-            options.ServiceName = "ImageDealer";
-        });
-        builder.Services.Configure<HostOptions>(options =>
-        {
-            options.ShutdownTimeout = TimeSpan.FromSeconds(30);
-        });
+        builder.Services.AddWindowsService(options => options.ServiceName = "ImageDealer");
+        builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(30));
 
-        // Persistent Performance Logging
         string baseDir = !builder.Environment.IsDevelopment() ? AppContext.BaseDirectory : "";
-        bool enablePerfLogging = builder.Configuration.GetValue("ImageDealer:EnablePerformanceLogging", true);
-        builder.Services.AddKeyedSingleton("compression", new FileLogger(Path.Combine(baseDir, "logs/compression.log"), enablePerfLogging));
-        builder.Services.AddKeyedSingleton("compression_algorithm_performance", new FileLogger(Path.Combine(baseDir, "logs/compression_algorithm_performance.log"), enablePerfLogging));
-        builder.Services.AddKeyedSingleton("upload", new FileLogger(Path.Combine(baseDir, "logs/upload.log"), enablePerfLogging));
-        builder.Services.AddKeyedSingleton("metrics", new FileLogger(Path.Combine(baseDir, "logs/system_metrics.log"), enablePerfLogging));
-        builder.Services.AddKeyedSingleton("default", new FileLogger(Path.Combine(baseDir, "logs/default.log"), enablePerfLogging));
 
-        // Configurations
-        builder.Services.Configure<TestingConfiguration>(
-            builder.Configuration.GetSection(TestingConfiguration.SectionName));
-        builder.Services.AddSingleton(sp =>
-            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<TestingConfiguration>>().Value);
+        // Configuration (alphabetical)
+        builder.Services.Configure<ApiConfiguration>(builder.Configuration.GetSection(ApiConfiguration.SectionName));
+        builder.Services.AddSingleton(sp => sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ApiConfiguration>>().Value);
+
+        builder.Services.Configure<ImageDealerConfiguration>(builder.Configuration.GetSection(ImageDealerConfiguration.SectionName));
+        builder.Services.AddSingleton(sp => sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ImageDealerConfiguration>>().Value);
 
         var secrets = KeycloakSecretsLoader.Load(Path.Combine(baseDir, builder.Configuration["KeycloakSecretsFilePath"]!));
         builder.Services.Configure<KeycloakConfiguration>(configuration =>
         {
             builder.Configuration.GetSection(KeycloakConfiguration.SectionName).Bind(configuration);
-
             configuration.Username = secrets.Username;
             configuration.Password = secrets.Password;
         });
-        builder.Services.AddSingleton(sp =>
-            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<KeycloakConfiguration>>().Value);
+        builder.Services.AddSingleton(sp => sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<KeycloakConfiguration>>().Value);
 
-        builder.Services.Configure<ApiConfiguration>(
-            builder.Configuration.GetSection(ApiConfiguration.SectionName));
-        builder.Services.AddSingleton(sp =>
-            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ApiConfiguration>>().Value);
-
-        builder.Services.Configure<ImageDealerConfiguration>(
-            builder.Configuration.GetSection(ImageDealerConfiguration.SectionName));
-        builder.Services.AddSingleton(sp =>
-            sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ImageDealerConfiguration>>().Value);
-
-        // Services and Handlers
-        builder.Services.AddSingleton<SystemMetricsCollector>();
-        builder.Services.AddHostedService<SystemMetricsBackgroundService>();
-
+        // HTTP services (typed clients with HttpClient injected)
+        builder.Services.AddTransient<KeycloakTokenHandler>();
         builder.Services.AddHttpClient<IKeycloakService, KeycloakService>()
             .ConfigureHttpClient(client =>
             {
@@ -85,23 +77,11 @@ public static partial class Program
                 client.Timeout = TimeSpan.FromSeconds(30);
             });
 
-        builder.Services.AddSingleton<IKeycloakTokenCache, KeycloakTokenCache>();
-
-        if (!(builder.Configuration.GetValue<bool>("Testing:Enabled") && builder.Configuration.GetValue<bool>("Testing:OnlyImageDealer")))
-        {
-            builder.Services.AddHostedService<KeycloakTokenRefreshService>();
-        }
-
-        builder.Services.AddTransient<KeycloakTokenHandler>();
-        builder.Services.AddHttpClient<IS3UrlService, S3UrlService>()
-            .AddHttpMessageHandler<KeycloakTokenHandler>()
+        builder.Services.AddHttpClient("NetworkHealth")
             .ConfigureHttpClient(client =>
             {
-                client.BaseAddress = new Uri(builder.Configuration["Api:BaseAddress"] + builder.Configuration["Api:S3UrlEndpoint"]);
-                client.Timeout = TimeSpan.FromSeconds(
-                    builder.Configuration.GetValue<int?>("ImageDealer:UploadHttpTimeoutSeconds") is { } uploadTimeout && uploadTimeout > 0
-                        ? uploadTimeout
-                        : 10);
+                client.BaseAddress = new Uri(builder.Configuration["Api:BaseAddress"]!);
+                client.Timeout = TimeSpan.FromSeconds(10);
             });
 
         builder.Services.AddHttpClient<IProductImageUpdateService, ProductImageUpdateService>()
@@ -115,6 +95,17 @@ public static partial class Program
                         : 15);
             });
 
+        builder.Services.AddHttpClient<IS3UrlService, S3UrlService>()
+            .AddHttpMessageHandler<KeycloakTokenHandler>()
+            .ConfigureHttpClient(client =>
+            {
+                client.BaseAddress = new Uri(builder.Configuration["Api:BaseAddress"] + builder.Configuration["Api:S3UrlEndpoint"]);
+                client.Timeout = TimeSpan.FromSeconds(
+                    builder.Configuration.GetValue<int?>("ImageDealer:UploadHttpTimeoutSeconds") is { } uploadTimeout && uploadTimeout > 0
+                        ? uploadTimeout
+                        : 10);
+            });
+
         builder.Services.AddHttpClient<IS3UploadService, S3UploadService>()
             .ConfigureHttpClient(client =>
             {
@@ -124,43 +115,64 @@ public static partial class Program
                         : 10);
             });
 
-        builder.Services.AddHttpClient("NetworkHealth")
-            .ConfigureHttpClient(client =>
-            {
-                client.BaseAddress = new Uri(builder.Configuration["Api:BaseAddress"]!);
-                client.Timeout = TimeSpan.FromSeconds(10);
-            });
+        // Auth and token services
+        builder.Services.AddSingleton<IKeycloakTokenCache, KeycloakTokenCache>();
 
+        // Core singletons
+        builder.Services.AddSingleton<IProductUpdateKeyStore, ProductUpdateKeyStore>();
         builder.Services.AddSingleton<BatchedProductImageUpdateService>();
         builder.Services.AddSingleton<IProductImageUpdateQueue>(sp => sp.GetRequiredService<BatchedProductImageUpdateService>());
-        builder.Services.AddHostedService(sp => sp.GetRequiredService<BatchedProductImageUpdateService>());
-
-        builder.Services.AddSingleton<IImageCompressionService, ImageCompressionServiceNEW>();
         builder.Services.AddSingleton<IFileProcessorService, FileProcessorService>();
-        builder.Services.AddSingleton<ProcessingControllerService>();
-        builder.Services.AddSingleton<StatusUpdateNotifier>();
+        builder.Services.AddSingleton<IImageCompressionService, ImageCompressionService>();
+        builder.Services.AddSingleton<IStatusFailureCounters>(sp => new StatusFailureCounters(
+            sp.GetService<CompressionRetryBackgroundService>(),
+            sp.GetService<UploadStagingRetryBackgroundService>(),
+            sp.GetService<UploadRetryBackgroundService>(),
+            sp.GetService<BatchedProductImageUpdateService>()));
+        builder.Services.AddSingleton<IStatusBuilder, StatusBuilder>();
+        builder.Services.AddSingleton<NamedPipeServer>();
         builder.Services.AddSingleton<NetworkHealthService>();
         builder.Services.AddSingleton<INetworkHealthService>(sp => sp.GetRequiredService<NetworkHealthService>());
-        builder.Services.AddSingleton<NamedPipeServer>();
+        builder.Services.AddSingleton<IProcessingController, ProcessingControllerService>();
+        builder.Services.AddSingleton<IStatusUpdateNotifier, StatusUpdateNotifier>();
+
+        // Background services (infrastructure: auth, network, UI)
+        builder.Services.AddHostedService<KeycloakTokenRefreshService>();
         builder.Services.AddHostedService<NamedPipeServer>(sp => sp.GetRequiredService<NamedPipeServer>());
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<NetworkHealthService>());
+
+        // Background services (image pipeline: compress, upload, retries, product updates)
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<BatchedProductImageUpdateService>());
+        builder.Services.AddHostedService<CompressionRetryBackgroundService>();
         builder.Services.AddHostedService<ImageDealerBackgroundService>();
         builder.Services.AddHostedService<ImageUploadBackgroundService>();
-        builder.Services.AddHostedService(sp => sp.GetRequiredService<NetworkHealthService>());
-        builder.Services.AddHostedService<CompressionRetryBackgroundService>();
         builder.Services.AddHostedService<UploadStagingRetryBackgroundService>();
+        builder.Services.AddHostedService<UploadRetryBackgroundService>();
+        builder.Services.AddHostedService<DeadLetterRetryBackgroundService>();
 
-        if (builder.Configuration.GetValue<bool>("Testing:Enabled"))
+        // Auto-feed test images (loads TestImageFeederBackgroundService from DevTools when enabled)
+        var autoFeedEnabled = args.Contains("--dev-auto-feed", StringComparer.OrdinalIgnoreCase)
+            || builder.Configuration.GetValue<bool>("DevTools:AutoFeed:Enabled");
+        if (autoFeedEnabled)
         {
-            builder.Services.AddHostedService<TestImagesBackgroundService>();
+            var devToolsPath = Path.Combine(AppContext.BaseDirectory, "ImageDealer.DevTools.dll");
+            var devToolsAsm = Assembly.LoadFrom(devToolsPath);
+            var feederType = devToolsAsm.GetType("ImageDealer.DevTools.TestImageFeederBackgroundService")
+                ?? throw new InvalidOperationException("TestImageFeederBackgroundService not found in ImageDealer.DevTools");
+            builder.Services.AddSingleton(typeof(Microsoft.Extensions.Hosting.IHostedService), feederType);
         }
 
-        // Build and run the host
+        // Build and run
         var host = builder.Build();
         HostServices = host.Services;
 
-        var options = host.Services.GetRequiredService<ImageDealerConfiguration>();
-        GlobalExceptionLogging.Wire(baseDir == "" ? AppContext.BaseDirectory : baseDir, options.UnhandledLogFileName);
+        var config = host.Services.GetRequiredService<ImageDealerConfiguration>();
+        var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("ImageDealer.Startup");
+        StartupFolderInitializer.Initialize(config, logger);
+        StartupFolderInitializer.InitializeMetadataFiles(config, logger);
 
+        GlobalExceptionLogging.Wire(baseDir == "" ? AppContext.BaseDirectory : baseDir,
+            config.UnhandledLogFileName);
         Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
 
         host.Run();

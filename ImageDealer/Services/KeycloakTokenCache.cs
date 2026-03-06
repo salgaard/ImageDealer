@@ -7,13 +7,26 @@ using KeycloakConfiguration = ImageDealer.Models.Keycloak.KeycloakConfiguration;
 
 namespace ImageDealer.Services
 {
+    /// <summary>
+    /// Provides a valid access token for API calls, refreshing via Keycloak when
+    /// needed and respecting network health.
+    /// </summary>
     public interface IKeycloakTokenCache
     {
+        /// <summary>Returns a valid access token, performing login or refresh if needed.</summary>
         Task<string> GetAccessTokenAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>Refreshes the current token via Keycloak.</summary>
         Task RefreshTokenAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>Returns the UTC expiry time of the current token.</summary>
         DateTime GetTokenExpiresAt();
     }
 
+    /// <summary>
+    /// In-memory cache of the current Keycloak token; coordinates refresh with
+    /// the token refresh service and blocks callers when the network is offline.
+    /// </summary>
     public class KeycloakTokenCache : IKeycloakTokenCache
     {
         private readonly IKeycloakService _keycloakService;
@@ -25,6 +38,7 @@ namespace ImageDealer.Services
         private TokenResponse? _currentToken;
         private DateTime _expiresAt;
 
+        /// <summary>Creates the token cache with Keycloak service and configuration.</summary>
         public KeycloakTokenCache(
             IKeycloakService keycloakService,
             KeycloakConfiguration options,
@@ -37,6 +51,9 @@ namespace ImageDealer.Services
             _networkHealth = networkHealth;
         }
 
+        /// <summary>
+        /// Returns a valid access token, performing login or refresh if needed; blocks until network is online when offline.
+        /// </summary>
         public async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken = default)
         {
             if (!_networkHealth.IsOnline)
@@ -69,6 +86,9 @@ namespace ImageDealer.Services
             }
         }
 
+        /// <summary>
+        /// Forces a token refresh; used by the token refresh background service.
+        /// </summary>
         public async Task RefreshTokenAsync(CancellationToken cancellationToken = default)
         {
             await _semaphore.WaitAsync(cancellationToken);
@@ -82,11 +102,17 @@ namespace ImageDealer.Services
             }
         }
 
+        /// <summary>
+        /// Returns the UTC time when the current token expires.
+        /// </summary>
         public DateTime GetTokenExpiresAt()
         {
             return _expiresAt;
         }
 
+        /// <summary>
+        /// Refreshes the token via Keycloak or falls back to re-login on failure.
+        /// </summary>
         private async Task RefreshTokenInternalAsync(CancellationToken cancellationToken)
         {
             if (_currentToken == null)
@@ -121,8 +147,13 @@ namespace ImageDealer.Services
             }
         }
 
+        /// <summary>
+        /// Performs initial authentication with username/password and stores the token.
+        /// </summary>
         private async Task LoginAsync(CancellationToken cancellationToken)
         {
+            _logger.LogInformation("Authenticating: {Username}", _options.Username);
+
             try
             {
                 if (!_networkHealth.IsOnline)
@@ -146,10 +177,11 @@ namespace ImageDealer.Services
                 _logger.LogError(ex, "Failed to authenticate with Keycloak");
                 throw;
             }
-            _logger.LogInformation("Authenticating: {Username}", _options.Username);
-
         }
 
+        /// <summary>
+        /// Returns true if the token expires within the next minute (1-minute safety margin).
+        /// </summary>
         private bool IsTokenExpired()
         {
             return _expiresAt <= DateTime.UtcNow.AddMinutes(1);

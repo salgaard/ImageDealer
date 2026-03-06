@@ -22,14 +22,15 @@ public class BatchedProductImageUpdateServiceTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(options);
+        services.AddSingleton<IProductUpdateKeyStore, ProductUpdateKeyStore>();
         var provider = services.BuildServiceProvider();
 
-        var scopeFactory = provider.GetRequiredService<IServiceScopeFactory>();
         var logger = provider.GetRequiredService<ILogger<BatchedProductImageUpdateService>>();
+        var keyStore = provider.GetRequiredService<IProductUpdateKeyStore>();
         var updateService = new FakeProductImageUpdateService();
         var network = new FakeNetworkHealthService();
 
-        var service = new BatchedProductImageUpdateService(scopeFactory, options, logger, updateService, network);
+        var service = new BatchedProductImageUpdateService(options, logger, keyStore, updateService, network);
         return (service, updateService, network, basePath, options);
     }
 
@@ -109,8 +110,8 @@ public class BatchedProductImageUpdateServiceTests
 
         Assert.True(File.Exists(deadLetterPath));
         var deadJson = await File.ReadAllTextAsync(deadLetterPath);
-        var deadKeys = JsonSerializer.Deserialize<List<string>>(deadJson) ?? new();
-        Assert.Contains("k1", deadKeys);
+        var deadDict = JsonSerializer.Deserialize<Dictionary<string, string>>(deadJson) ?? new();
+        Assert.Contains("k1", deadDict.Keys);
 
         Assert.True(File.Exists(attemptsPath));
         var attemptsJson = await File.ReadAllTextAsync(attemptsPath);

@@ -36,12 +36,13 @@ Users of the PI platform can currently view production and quality data but lack
 
 ## Solution Structure
 
-The solution (`ImageDealer.slnx`) contains three projects:
+The solution (`ImageDealer.slnx`) contains four projects:
 
 | Project | Type | Target | Description |
 |---------|------|--------|-------------|
 | **ImageDealer** | .NET Worker Service | `net10.0` | Core service: image compression, S3 upload, product updates, Keycloak auth |
 | **ImageDealerUI** | WPF Application | `net10.0-windows` | Status monitoring and control UI communicating via named pipes |
+| **ImageDealer.DevTools** | Class Library | `net10.0` | Benchmarks, performance logging, system metrics, auto-feed for testing |
 | **Shared** | Class Library (NuGet) | `net10.0` | Shared contracts, serialization contexts, and pipe protocol types |
 
 The **Shared** library is published as a NuGet package (`ImageDealer-Shared-Library`) via a GitHub Actions workflow.
@@ -50,17 +51,7 @@ The **Shared** library is published as a NuGet package (`ImageDealer-Shared-Libr
 
 ## Architecture
 
-### Processing Pipeline
-
-```
-incoming/ ──► processing/ ──► compressed/ ──► uploadable/ ──► S3 ──► Product API
-   │              │                                │                    │
-   │         (compression)                    (S3 upload)        (batch update)
-   │                                               │
-   └── failed/  ◄─────────────────────────────────┘
-```
-
-1. **ImageDealerBackgroundService** watches `incoming/` via `FileSystemWatcher` + polling, moves files to `processing/`, compresses them, and places results in `uploadable/`.
+1. **ImageDealerBackgroundService** watches `incoming/` via `FileSystemWatcher` + polling, moves files to `compressing/`, compresses them, and places results in `uploadable/`.
 2. **ImageUploadBackgroundService** watches `uploadable/`, uploads to S3 via presigned POST URLs, and enqueues S3 keys into the product update queue.
 3. **BatchedProductImageUpdateService** collects S3 keys, batches them by size and flush interval, and calls the Products API to update product records. Failed keys are persisted to `failed-product-updates.json` and retried on next startup.
 4. **NamedPipeServer** exposes `status`, `start-auto`, and `stop-auto` commands and pushes live status updates to connected UI clients.
@@ -76,8 +67,8 @@ incoming/ ──► processing/ ──► compressed/ ──► uploadable/ ─�
 | Authentication | Keycloak (OpenID Connect) | JWT-based auth with automatic token refresh |
 | Cloud Storage | Amazon S3 | Scalable storage with presigned URLs for secure uploads |
 | Product Updates | ImageDealer API (`/api/Products/`) | Batch updating product records with S3 image URLs |
-| System Metrics | PerformanceCounter + GC | CPU, memory, GC, and thread monitoring |
-| Performance Logging | Custom FileLogger | Async queue-based, date-rotated log files for compression/upload/metrics |
+| System Metrics | PerformanceCounter + GC (DevTools) | CPU, memory, GC, and thread monitoring when running benchmarks |
+| Performance Logging | Custom FileLogger (DevTools) | Async queue-based log files for compression/upload/algorithm benchmarks |
 | Shared Library | NuGet (GitHub Actions) | Shared contracts and serialization between service and UI |
 
 ### Directory Structure (Production)
@@ -85,11 +76,13 @@ incoming/ ──► processing/ ──► compressed/ ──► uploadable/ ─�
 ```
 C:\TriVision\ImageDealer\
 ├── Images\
-│   ├── incoming/      # Raw images from inspection in any format
-│   ├── processing/    # Images currently being compressed
-│   ├── compressed/    # Finished compressed files (intermediate)
-│   ├── uploadable/    # Files ready for S3 upload
-│   └── failed/        # Images where compression or upload failed
+│   ├── incoming/              # Raw images from inspection in any format
+│   ├── compressing/           # Images currently being compressed
+│   ├── compressed/            # Finished compressed files (intermediate)
+│   ├── uploadable/            # Files ready for S3 upload
+│   ├── compression_failed/    # Images where compression failed and are eligible for retry
+│   ├── upload_failed/         # Images where upload to S3 failed after retries
+│   └── upload_staging_failed/ # Optional separate folder for failures during upload staging
 ├── Service\           # ImageDealer Windows Service
 └── UI\                # ImageDealerUI WPF Application (optional)
 ```
@@ -101,10 +94,30 @@ C:\TriVision\ImageDealer\
 | `ImageDealerBackgroundService` | Watches `incoming/`, compresses batches into `uploadable/` |
 | `ImageUploadBackgroundService` | Watches `uploadable/`, uploads to S3, enqueues product updates |
 | `BatchedProductImageUpdateService` | Batches and sends product image updates to the API |
+| `CompressionRetryBackgroundService` | Retries images from `compression_failed/` by moving them back to `incoming/` while auto-processing is enabled |
+| `UploadStagingRetryBackgroundService` | Retries failures that occurred when moving files into the upload folder (staging); runs when `UploadStagingFailedFolder` is configured |
+| `UploadRetryBackgroundService` | Retries S3 upload failures from `upload_failed/` by moving them back to `uploadable/` with per-file attempt limits and cooldown |
+| `DeadLetterRetryBackgroundService` | Moves dead-letter product update keys back for retry after cooldown expires |
 | `KeycloakTokenRefreshService` | Refreshes auth token at ~80% of lifetime |
-| `SystemMetricsBackgroundService` | Periodically collects CPU, RAM, GC, and thread metrics |
 | `NamedPipeServer` | IPC server for UI communication (status, start/stop auto) |
-| `TestImagesBackgroundService` | *(Testing only)* Copies test images into `incoming/` at a configured interval |
+| `TestImageFeederBackgroundService` | *(DevTools, when enabled)* Copies test images into `incoming/` at a configured interval for pipeline testing |
+
+---
+
+### Offline and Network Loss Behavior (High Level)
+
+The system is built to run on a customer vision computer that may intermittently lose internet access. When the network, S3, or the ImageDealer API are unavailable:
+
+- **Images are still accepted and compressed**:
+  - New images continue to flow through `incoming/` → `compressing/` → `compressed/`/`uploadable/` as long as auto-processing is enabled.
+  - All work at this stage is local and does not depend on the cloud.
+- **Uploads and product updates back off but do not lose work**:
+  - Uploads from `uploadable/` use bounded retry policies. While offline, files simply accumulate in `uploadable/` and, if retries are exhausted, are moved to dedicated failure folders (e.g. `upload-failed/`, `upload-staging-failed/`) for investigation.
+  - Product image updates are buffered to JSON files under the configured `BasePath` (for example, `pending-product-updates.json`, `failed-product-updates.json`, and `dead-letter-product-updates.json`) and retried with exponential backoff once connectivity returns.
+- **Recovery after crash or reboot**:
+  - On service startup, existing files in the image folders and the product update JSON files are reloaded and re-enqueued so that previously pending or failed work resumes automatically.
+
+For a detailed description of the folders, JSON files, and services involved in offline behavior and recovery, see the **\"Offline and Network Loss Behavior\"** section in the [ImageDealer Service README](ImageDealer/README.md).
 
 ---
 
@@ -186,19 +199,22 @@ Wait until all containers are healthy before proceeding.
 
 Open `ImageDealer.slnx` in Visual Studio and build (`Ctrl+Shift+B`).
 
-### 6. Enable testing mode
+### 6. Enable auto-feed for pipeline testing (optional)
 
-In `appsettings.Development.json`, ensure testing is enabled:
+To test the full pipeline without a real inspection program, enable auto-feed in `appsettings.Development.json`:
 
 ```json
-"Testing": {
-  "Enabled": true
+"DevTools": {
+  "AutoFeed": { "Enabled": true },
+  "Benchmark": {
+    "TestImagesPath": "C:\\ImageDealerImages\\incoming_saved",
+    "TestIntervalSeconds": 0.5,
+    "BatchSize": 3
+  }
 }
 ```
 
-This copies images from `TestImagesPath` into `incoming/` at a configured interval so you don't need a real inspection program.
-
-Set `"OnlyImageDealer": true` to skip Keycloak and API services (compression-only testing without the PI containers).
+This copies images from `TestImagesPath` into `incoming/` at the configured interval. Alternatively, pass `--dev-auto-feed` when starting the app.
 
 ### 7. Configure startup projects
 
@@ -267,30 +283,56 @@ Configuration is split across environment-specific files:
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| `BasePath` | Root path for image folders | `C:\TriVision\ImageDealer\Images` |
-| `CompressionQuality` | JPEG quality (0-100) | `70` |
+| `BasePath` | Root path for image folders and JSON metadata | `C:\TriVision\ImageDealer\Images` |
+| `IncomingFolder` | Folder for newly arrived images from the inspection program | `incoming` |
+| `CompressingFolder` | Folder for images currently being compressed | `compressing` |
+| `CompressedFolder` | Folder for intermediate compressed files (before upload) | `compressed` |
+| `UploadableFolder` | Folder for compressed files ready to upload to S3 | `uploadable` |
+| `CompressionFailedFolder` | Folder for images where compression failed and will be retried | `compression_failed` |
+| `UploadFailedFolder` | Folder for images where upload to S3 failed after retries | `upload_failed` |
+| `UploadStagingFailedFolder` | Folder for failures during upload staging (falls back to `UploadFailedFolder` if empty) | `upload_staging_failed` |
+| `CompressionQuality` | JPEG quality (0–100) | `70` |
 | `TransparencyBackground` | RGB background for transparent images | `[255, 255, 255]` |
-| `MaxConcurrentCompressions` | Parallel compression tasks | `2` |
-| `MaxConcurrentUploads` | Parallel upload tasks | `10` |
-| `CompressionBatchSize` | Files per compression batch | `6` |
-| `UploadBatchSize` | Files per upload batch | `8` |
-| `MaxRetryAttempts` | Upload retry attempts | `3` |
-| `UploadRetryDelayMs` | Delay between upload retries | `5000` |
-| `NamedPipeName` | Named pipe for UI communication | `ImageDealerPipe` |
-| `ProductUpdateBatchSize` | S3 keys per product update batch | `50` |
-| `ProductUpdateFlushIntervalMs` | Max wait before flushing product update batch | `5000` |
-| `EnablePerformanceLogging` | Enable detailed performance log files | `false` |
-| `MetricsSampleIntervalSeconds` | System metrics sampling interval | `10` |
+| `MaxConcurrentCompressions` | Maximum parallel compression operations | `2` |
+| `MaxConcurrentUploads` | Maximum parallel upload operations | `10` |
+| `UploadRetryDelayMs` | Delay between individual upload retry attempts (milliseconds) | `5000` |
+| `MaxRetryAttempts` | Number of upload retry attempts before moving to failure folder | `3` |
+| `CompressionBatchSize` | Number of files processed per compression batch | `6` |
+| `UploadBatchSize` | Number of files processed per upload batch | `8` |
+| `CompressionBatchDelayMs` | Optional delay between compression batches (milliseconds) | `0` |
+| `NamedPipeName` | Named pipe name for UI IPC | `ImageDealerPipe` |
+| `MetricsSampleIntervalSeconds` | System metrics sampling interval (used by DevTools benchmarks) | `10` |
+| `ProductUpdateBatchSize` | S3 keys per product image update batch | `50` |
+| `ProductUpdateFlushIntervalMs` | Max wait before flushing a partial product update batch (milliseconds) | `5000` |
+| `ProductUpdateMaxRetries` | Max retry attempts per batch before persisting to failed JSON | `3` |
+| `ProductUpdateRetryBaseDelayMs` | Base delay for product update exponential backoff (milliseconds) | `2000` |
+| `ProductUpdateMaxLifetimeAttempts` | Max lifetime attempts per S3 key before moving to dead-letter JSON | `20` |
+| `MaxConsecutiveFailuresBeforeEscalation` | Consecutive failure threshold before logging a critical error | `10` |
+| `PendingProductUpdatesFileName` | JSON file name for pending product update keys | `pending-product-updates.json` |
+| `FailedProductUpdatesFileName` | JSON file name for failed-but-retryable product update keys | `failed-product-updates.json` |
+| `ProductUpdateAttemptsFileName` | JSON file name for tracking lifetime attempt counts per key | `product-update-attempts.json` |
+| `DeadLetterProductUpdatesFileName` | JSON file name for dead-letter product update keys (retried after cooldown) | `dead-letter-product-updates.json` |
+| `ProductUpdateDeadLetterCooldownSeconds` | Seconds before dead-letter keys are moved back for retry (Development: 10, Production: 3600) | `3600` |
+| `CompressionRetryMetadataFileName` | JSON file name for compression retry attempt counts and timestamps (cooldown) | `compression-retries.json` |
+| `CompressionRetryCooldownSeconds` | Seconds before compression-failed files are retried again after max attempts (Development: 10, Production: 3600) | `3600` |
+| `UploadRetryMetadataFileName` | JSON file name for upload retry attempt counts and timestamps | `upload-retries.json` |
+| `UploadRetryCooldownSeconds` | Seconds before upload-failed files are retried again after max attempts (Development: 10, Production: 3600) | `3600` |
+| `UnhandledLogFileName` | File name for unhandled error log entries | `unhandled.log` |
+| `NetworkHealthCheckIntervalSeconds` | Interval between network health checks (seconds) | `30` (preview/production), `10` (development) |
+| `NetworkHealthFailureThreshold` | Number of consecutive failed checks before considering the network offline | `3` (preview/production), `1` (development) |
+| `NetworkHealthRelativeEndpoint` | Relative endpoint used for network health checks | `/health` |
 
-#### `Testing`
+#### `DevTools`
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| `Enabled` | Enable test mode (copies test images into incoming) | `false` |
-| `OnlyImageDealer` | Skip Keycloak/API services (compression-only) | `false` |
-| `TestImagesPath` | Source folder for test images | - |
-| `TestIntervalSeconds` | Interval between test image injections | `0.5` |
-| `BatchSize` | Number of test images per injection | `3` |
+| `DevTools:AutoFeed:Enabled` | Enable auto-feed (copies test images into `incoming/` for pipeline testing) | `false` |
+| `DevTools:Benchmark:TestImagesPath` | Source folder for test images (auto-feed and benchmarks) | - |
+| `DevTools:Benchmark:TestIntervalSeconds` | Interval between batches (seconds) | `0.5` |
+| `DevTools:Benchmark:BatchSize` | Number of images per batch | `3` |
+| `DevTools:Benchmark:BenchmarkBatches` | Default number of batches when running `--benchmark-* --batches` | `1` |
+
+For benchmarks and performance logging, run `ImageDealer.exe --benchmark-compress`, `--benchmark-upload`, or `--benchmark-algorithm`. See [ImageDealer.DevTools/README.md](ImageDealer.DevTools/README.md).
 
 #### `Keycloak`
 
@@ -299,6 +341,12 @@ Configuration is split across environment-specific files:
 | `BaseAddress` | Keycloak server URL (environment-dependent) |
 | `AuthEndpoint` | OpenID Connect token endpoint |
 | `ClientId` | Keycloak client ID |
+
+#### `KeycloakSecretsFilePath` (root-level)
+
+| Setting | Description | Default |
+|---------|-------------|---------|
+| `KeycloakSecretsFilePath` | Path to file containing `username:` and `password:` lines for Keycloak service account (relative to application directory) | `../keycloak_secrets.txt` |
 
 #### `Api`
 

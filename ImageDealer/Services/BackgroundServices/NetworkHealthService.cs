@@ -8,20 +8,29 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageDealer.Services.BackgroundServices;
 
+/// <summary>
+/// Abstraction for current network reachability and waiting until the network is online.
+/// </summary>
 public interface INetworkHealthService
 {
+    /// <summary>True when the network health probe has succeeded within the configured threshold.</summary>
     bool IsOnline { get; }
+
+    /// <summary>UTC timestamp of the last health probe.</summary>
     DateTimeOffset? LastCheckUtc { get; }
     Task WaitForOnlineAsync(CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// Periodically probes a configurable endpoint to determine if the machine has
+/// outbound connectivity; used by upload and product-update logic to avoid futile calls.
+/// </summary>
 public sealed class NetworkHealthService : BackgroundService, INetworkHealthService
 {
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ImageDealerConfiguration _options;
     private readonly ILogger<NetworkHealthService> _logger;
 
-    // Start conservatively as OFFLINE until we have a confirmed successful probe.
     private volatile bool _isOnline = false;
     private DateTimeOffset? _lastCheckUtc;
     private int _consecutiveFailures;
@@ -29,6 +38,7 @@ public sealed class NetworkHealthService : BackgroundService, INetworkHealthServ
     private readonly object _stateLock = new();
     private TaskCompletionSource<bool> _onlineTcs = CreateOnlineTcs();
 
+    /// <summary>Creates the network health service with HTTP client factory and configuration.</summary>
     public NetworkHealthService(
         IHttpClientFactory httpClientFactory,
         ImageDealerConfiguration options,
@@ -43,6 +53,9 @@ public sealed class NetworkHealthService : BackgroundService, INetworkHealthServ
 
     public DateTimeOffset? LastCheckUtc => _lastCheckUtc;
 
+    /// <summary>
+    /// Runs the main loop: periodically probes the health endpoint and updates online/offline state.
+    /// </summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation("NetworkHealthService starting");
@@ -79,6 +92,7 @@ public sealed class NetworkHealthService : BackgroundService, INetworkHealthServ
         _logger.LogInformation("NetworkHealthService stopping");
     }
 
+    /// <summary>Returns when the network is considered online, or throws if cancelled.</summary>
     public Task WaitForOnlineAsync(CancellationToken cancellationToken)
     {
         if (IsOnline)
@@ -96,6 +110,7 @@ public sealed class NetworkHealthService : BackgroundService, INetworkHealthServ
         return WaitWithCancellationAsync(tcs.Task, cancellationToken);
     }
 
+    /// <summary>Performs a single HTTP GET to the configured health endpoint and updates online state.</summary>
     private async Task ProbeOnceAsync(CancellationToken cancellationToken)
     {
         var client = _httpClientFactory.CreateClient("NetworkHealth");
@@ -152,6 +167,9 @@ public sealed class NetworkHealthService : BackgroundService, INetworkHealthServ
         }
     }
 
+    /// <summary>
+    /// Updates the online state and completes or resets the WaitForOnline task completion source.
+    /// </summary>
     private void SetOnline(bool online)
     {
         if (_isOnline == online)
@@ -174,9 +192,15 @@ public sealed class NetworkHealthService : BackgroundService, INetworkHealthServ
         }
     }
 
+    /// <summary>
+    /// Creates a new task completion source for WaitForOnlineAsync.
+    /// </summary>
     private static TaskCompletionSource<bool> CreateOnlineTcs() =>
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    /// <summary>
+    /// Waits for the inner task or cancellation; propagates cancellation to the inner wait.
+    /// </summary>
     private static async Task WaitWithCancellationAsync(Task innerTask, CancellationToken cancellationToken)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

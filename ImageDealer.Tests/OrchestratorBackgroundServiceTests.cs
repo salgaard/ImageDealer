@@ -16,8 +16,6 @@ public class OrchestratorBackgroundServiceTests
 
         public IReadOnlyList<FileInfo> NextBatch { get; set; } = Array.Empty<FileInfo>();
 
-        public void InitializeFolders() { }
-
         public IReadOnlyList<FileInfo> GetNextBatch(int batchSize, string filePath) => NextBatch;
 
         public Task CompressBatchAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken)
@@ -33,13 +31,6 @@ public class OrchestratorBackgroundServiceTests
             NextBatch = Array.Empty<FileInfo>();
             return Task.CompletedTask;
         }
-
-        // Not used in these tests
-        public Task ProcessBatchWithAllFormatsTestAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task ProcessBatchForTestingWithoutUploadAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task UploadBatchForTestingAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task ProcessBatchForTestingAlgorithmWithoutUploadAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken) => Task.CompletedTask;
-        public Task ProcessBatchForTestingWithoutUploadNoParalellismAsync(IReadOnlyList<FileInfo> batch, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class FakeApplicationLifetime : IHostApplicationLifetime

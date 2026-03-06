@@ -1,4 +1,4 @@
-﻿using ImageDealerUI.Models;
+using ImageDealerUI.Models;
 using Microsoft.Extensions.Logging;
 using Shared.Contracts.NamedPipe;
 using Shared.Serialization;
@@ -12,6 +12,10 @@ using System.Threading.Tasks;
 
 namespace ImageDealerUI.Services;
 
+/// <summary>
+/// Resilient client for the ImageDealer named pipe endpoint, handling
+/// reconnection, request/response correlation and push notifications.
+/// </summary>
 public sealed class NamedPipeClient : IAsyncDisposable
 {
     private static readonly TimeSpan DefaultCommandTimeout = TimeSpan.FromSeconds(5);
@@ -27,14 +31,17 @@ public sealed class NamedPipeClient : IAsyncDisposable
     private CancellationTokenSource? _cts;
     private Task? _backgroundTask;
 
+    /// <summary>Raised when the server pushes a status update.</summary>
     public event Action<string>? PushReceived;
 
+    /// <summary>Creates the pipe client with options and optional logger.</summary>
     public NamedPipeClient(NamedPipeOptions options, ILogger<NamedPipeClient>? logger = null)
     {
         _options = options;
         _logger = logger;
     }
 
+    /// <summary>Starts the background connection loop.</summary>
     public void Start()
     {
         if (_cts is not null) return;
@@ -43,6 +50,7 @@ public sealed class NamedPipeClient : IAsyncDisposable
         _backgroundTask = Task.Run(() => BackgroundLoopAsync(_cts.Token));
     }
 
+    /// <summary>Sends a command and waits for the response with optional timeout.</summary>
     public async Task<string?> SendCommandAsync(
         string command,
         TimeSpan? timeout = null,

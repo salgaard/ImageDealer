@@ -1,139 +1,149 @@
 <Window x:Class="ImageDealerUI.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="ImageDealer UI" Height="520" Width="900">
-    <Grid Margin="8">
+        Title="ImageDealer UI" Height="560" Width="920"
+        Background="{StaticResource BackgroundLightBrush}">
+    <Grid Margin="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- Top buttons and status -->
-        <StackPanel Orientation="Horizontal" Grid.Row="0" Margin="0,0,0,8" HorizontalAlignment="Left" VerticalAlignment="Center" >
-            <Button x:Name="RefreshButton" Width="110" Height="28" Margin="0,0,8,0" Click="RefreshButton_Click">Refresh</Button>
-            <Button x:Name="StartAutoButton" Width="140" Height="28" Margin="0,0,8,0" Click="StartAutoButton_Click">Start Auto</Button>
-            <Button x:Name="StopAutoButton" Width="140" Height="28" Margin="0,0,8,0" Click="StopAutoButton_Click">Stop Auto</Button>
-            <TextBlock x:Name="StatusText" VerticalAlignment="Center" FontWeight="Bold" Margin="8,0,0,0"/>
-        </StackPanel>
+        <!-- Top toolbar -->
+        <Border Grid.Row="0" Background="White" Padding="12,10" Margin="0,0,0,10"
+                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="6">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="RefreshButton" Width="110" Height="32" Margin="0,0,8,0" Click="RefreshButton_Click">Refresh</Button>
+                <Button x:Name="StartAutoButton" Width="140" Height="32" Margin="0,0,8,0" Click="StartAutoButton_Click">Start Auto</Button>
+                <Button x:Name="StopAutoButton" Width="140" Height="32" Margin="0,0,8,0" Click="StopAutoButton_Click">Stop Auto</Button>
+                <Ellipse x:Name="NetworkIndicator" Width="10" Height="10" Margin="12,0,4,0" VerticalAlignment="Center" Fill="Gray"/>
+                <TextBlock x:Name="StatusText" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="13" Margin="4,0,0,0"/>
+            </StackPanel>
+        </Border>
 
-        <!-- Grid for folder lists -->
-        <Grid Grid.Row="1">
+        <!-- Main content: folder lists + product updates side by side -->
+        <Grid Grid.Row="1" Margin="0,0,0,8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="320"/>
             </Grid.ColumnDefinitions>
-            <Grid.RowDefinitions>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="*"/>
-            </Grid.RowDefinitions>
 
-            <!-- Incoming -->
-            <GroupBox Header="Incoming" Grid.Row="0" Grid.Column="0" Margin="6">
-                <ListBox x:Name="IncomingList">
-                    <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <VirtualizingStackPanel VirtualizationMode="Recycling"/>
-                        </ItemsPanelTemplate>
-                    </ListBox.ItemsPanel>
-                </ListBox>
-            </GroupBox>
+            <!-- Folder lists (3x2 grid) -->
+            <Grid Grid.Column="0" Margin="0,0,6,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
 
-            <!-- Processing -->
-            <GroupBox Header="Processing" Grid.Row="0" Grid.Column="1" Margin="6">
-                <ListBox x:Name="ProcessingList">
-                    <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <VirtualizingStackPanel VirtualizationMode="Recycling"/>
-                        </ItemsPanelTemplate>
-                    </ListBox.ItemsPanel>
-                </ListBox>
-            </GroupBox>
+                <GroupBox Header="Incoming" Grid.Row="0" Grid.Column="0" Margin="6">
+                    <ListBox x:Name="IncomingList">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                    </ListBox>
+                </GroupBox>
 
-            <!-- Uploadable -->
-            <GroupBox Header="Uploadable" Grid.Row="0" Grid.Column="2" Margin="6">
-                <ListBox x:Name="UploadableList">
-                    <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <VirtualizingStackPanel VirtualizationMode="Recycling"/>
-                        </ItemsPanelTemplate>
-                    </ListBox.ItemsPanel>
-                </ListBox>
-            </GroupBox>
+                <GroupBox Header="Compressing" Grid.Row="0" Grid.Column="1" Margin="6">
+                    <ListBox x:Name="CompressingList">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                    </ListBox>
+                </GroupBox>
 
-            <!-- Failed (all) -->
-            <GroupBox Header="Failed (all)" Grid.Row="1" Grid.Column="0" Margin="6">
-                <ListBox x:Name="FailedList">
-                    <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <VirtualizingStackPanel VirtualizationMode="Recycling"/>
-                        </ItemsPanelTemplate>
-                    </ListBox.ItemsPanel>
-                </ListBox>
-            </GroupBox>
+                <GroupBox Header="Uploadable" Grid.Row="0" Grid.Column="2" Margin="6">
+                    <ListBox x:Name="UploadableList">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                    </ListBox>
+                </GroupBox>
 
-            <!-- Failed (compression) -->
-            <GroupBox Header="Failed (compression)" Grid.Row="1" Grid.Column="1" Margin="6">
-                <ListBox x:Name="CompressionFailedList">
-                    <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <VirtualizingStackPanel VirtualizationMode="Recycling"/>
-                        </ItemsPanelTemplate>
-                    </ListBox.ItemsPanel>
-                </ListBox>
-            </GroupBox>
+                <GroupBox Header="Failed (compression)" Grid.Row="1" Grid.Column="0" Margin="6">
+                    <ListBox x:Name="CompressionFailedList">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                    </ListBox>
+                </GroupBox>
 
-            <!-- Failed (upload) -->
-            <GroupBox Header="Failed (upload)" Grid.Row="1" Grid.Column="2" Margin="6">
-                <ListBox x:Name="UploadFailedList">
-                    <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <VirtualizingStackPanel VirtualizationMode="Recycling"/>
-                        </ItemsPanelTemplate>
-                    </ListBox.ItemsPanel>
-                </ListBox>
+                <GroupBox Header="Failed (upload)" Grid.Row="1" Grid.Column="1" Margin="6">
+                    <ListBox x:Name="UploadFailedList">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                    </ListBox>
+                </GroupBox>
+
+                <GroupBox Header="Failed (upload staging)" Grid.Row="1" Grid.Column="2" Margin="6">
+                    <ListBox x:Name="UploadStagingFailedList">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                    </ListBox>
+                </GroupBox>
+            </Grid>
+
+            <!-- Product updates: full height, retry counters at top, Pending gets most space -->
+            <GroupBox Grid.Column="1" Header="Product updates" Margin="6,0,0,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="2*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <TextBlock x:Name="RetryCountersText" Grid.Row="0" FontSize="11" Foreground="#666" Margin="0,0,0,6"/>
+
+                    <TextBlock Grid.Row="1" Text="Pending" FontWeight="Bold" FontSize="12" Margin="0,0,0,2"/>
+                    <ListBox x:Name="PendingProductUpdatesList" Grid.Row="2" ScrollViewer.VerticalScrollBarVisibility="Auto" MinHeight="80">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                    </ListBox>
+
+                    <TextBlock Grid.Row="3" Text="Failed" FontWeight="Bold" FontSize="12" Margin="0,6,0,2"/>
+                    <ListBox x:Name="FailedProductUpdatesList" Grid.Row="4" ScrollViewer.VerticalScrollBarVisibility="Auto" MinHeight="40">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                    </ListBox>
+
+                    <TextBlock Grid.Row="5" Text="Dead letter" FontWeight="Bold" FontSize="12" Margin="0,6,0,2"/>
+                    <ListBox x:Name="DeadLetterProductUpdatesList" Grid.Row="6" ScrollViewer.VerticalScrollBarVisibility="Auto" MinHeight="40">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel VirtualizationMode="Recycling"/>
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                    </ListBox>
+                </Grid>
             </GroupBox>
         </Grid>
-
-        <!-- Failed (upload staging) -->
-        <GroupBox Header="Failed (upload staging)" Grid.Row="2" Margin="6,8,6,0" HorizontalAlignment="Left" Width="350">
-            <ListBox x:Name="UploadStagingFailedList"
-                     Height="80"
-                     ScrollViewer.VerticalScrollBarVisibility="Auto">
-                <ListBox.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <VirtualizingStackPanel VirtualizationMode="Recycling"/>
-                    </ItemsPanelTemplate>
-                </ListBox.ItemsPanel>
-            </ListBox>
-        </GroupBox>
-
-        <!-- Product updates: pending + failed -->
-        <GroupBox Header="Product updates (pending / failed)" Grid.Row="2" Margin="6,8,6,0" HorizontalAlignment="Right" Width="350">
-            <StackPanel>
-                <TextBlock Text="Pending" FontWeight="Bold" Margin="0,0,0,2"/>
-                <ListBox x:Name="PendingProductUpdatesList"
-                         Height="60"
-                         ScrollViewer.VerticalScrollBarVisibility="Auto">
-                    <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <VirtualizingStackPanel VirtualizationMode="Recycling"/>
-                        </ItemsPanelTemplate>
-                    </ListBox.ItemsPanel>
-                </ListBox>
-
-                <TextBlock Text="Failed" FontWeight="Bold" Margin="0,8,0,2"/>
-                <ListBox x:Name="FailedProductUpdatesList"
-                         Height="60"
-                         ScrollViewer.VerticalScrollBarVisibility="Auto">
-                    <ListBox.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <VirtualizingStackPanel VirtualizationMode="Recycling"/>
-                        </ItemsPanelTemplate>
-                    </ListBox.ItemsPanel>
-                </ListBox>
-            </StackPanel>
-        </GroupBox>
     </Grid>
 </Window>

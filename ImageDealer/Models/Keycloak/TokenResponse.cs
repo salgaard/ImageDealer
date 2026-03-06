@@ -1,7 +1,8 @@
-﻿using System.Text.Json.Serialization;
+using System.Text.Json.Serialization;
 
 namespace ImageDealer.Models.Keycloak
 {
+    /// <summary>Keycloak OIDC token response (access token, refresh token, expiry).</summary>
     public class TokenResponse
     {
         [JsonPropertyName("access_token")]

@@ -1,11 +1,16 @@
-﻿using ImageDealer.Monitoring;
+using ImageDealer.DevTools.Monitoring;
 
-namespace ImageDealer.Logging;
+namespace ImageDealer.DevTools.Logging;
 
+/// <summary>
+/// Extension methods to write a <see cref="SystemMetricsSnapshot"/> as a
+/// single formatted line to a <see cref="FileLogger"/>.
+/// </summary>
 public static class FileLoggerSystemMetricsExtensions
 {
     private const string Tag = "SYS";
 
+    /// <summary>Writes the system metrics snapshot as a formatted line to the file logger.</summary>
     public static void LogSystemMetrics(this FileLogger logger, SystemMetricsSnapshot s)
     {
         var line = string.Format(
@@ -29,5 +34,4 @@ public static class FileLoggerSystemMetricsExtensions
 
         logger.Log(line, Tag);
     }
-
 }

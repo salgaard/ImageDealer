@@ -4,8 +4,16 @@ using System.Threading.Tasks;
 
 namespace ImageDealer;
 
+/// <summary>
+/// Wires unhandled and unobserved exceptions to a dedicated log file so crashes
+/// and task faults are recorded for diagnostics.
+/// </summary>
 internal static class GlobalExceptionLogging
 {
+    /// <summary>
+    /// Registers global handlers that write unhandled and unobserved exceptions
+    /// to a file under the configured logs directory.
+    /// </summary>
     public static void Wire(string logsBaseDir, string unhandledLogFileName)
     {
         var fileName = string.IsNullOrWhiteSpace(unhandledLogFileName)
@@ -21,7 +29,6 @@ internal static class GlobalExceptionLogging
             }
             catch
             {
-                // Last-chance logging should never throw
             }
         };
 

@@ -1,4 +1,3 @@
-﻿using ImageDealer.Logging;
 using NetVips;
 using System;
 using System.Diagnostics;
@@ -13,12 +12,32 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageDealer.Services
 {
-    public sealed class ImageCompressionServiceNEW : IImageCompressionService, IDisposable
+    /// <summary>
+    /// Abstraction for compressing source images to JPEG
+    /// with configurable quality and transparency handling.
+    /// </summary>
+    public interface IImageCompressionService
     {
-        private readonly ILogger<ImageCompressionServiceNEW> _logger;
+        /// <summary>Compresses a source image to JPEG at the given quality, flattening transparency if present.</summary>
+        Task<bool> CompressToJpegAsync(
+            string sourcePath,
+            string destinationPath,
+            int quality,
+            double[]? transparencyBackground,
+            CancellationToken cancellationToken);
+    }
+
+    /// <summary>
+    /// Image Compression Service with System.Drawing for decoding and NetVips for encoding; produces
+    /// JPEG output with configurable quality and transparency fill.
+    /// </summary>
+    public sealed class ImageCompressionService : IImageCompressionService, IDisposable
+    {
+        private readonly ILogger<ImageCompressionService> _logger;
         private bool _disposed;
 
-        public ImageCompressionServiceNEW(ILogger<ImageCompressionServiceNEW> logger)
+        /// <summary>Creates the compression service with the given logger.</summary>
+        public ImageCompressionService(ILogger<ImageCompressionService> logger)
         {
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
@@ -27,6 +46,9 @@ namespace ImageDealer.Services
             NetVips.Log.SetLogHandler("VIPS", NetVips.Enums.LogLevelFlags.Warning, (domain, level, message) => { });
         }
 
+        /// <summary>
+        /// Compresses a source image to JPEG at the given quality, flattening transparency with the specified background if present.
+        /// </summary>
         public async Task<bool> CompressToJpegAsync(
             string sourcePath,
             string destinationPath,
@@ -45,8 +67,8 @@ namespace ImageDealer.Services
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
-                    using var wrapper = TryLoadWithVips(sourcePath)
-                                        ?? TryLoadHybrid(sourcePath);
+                    using var wrapper = TryLoadHybrid(sourcePath)
+                                        ?? TryLoadWithVips(sourcePath);
 
                     if (wrapper == null)
                     {
@@ -85,6 +107,9 @@ namespace ImageDealer.Services
             }, cancellationToken);
         }
 
+        /// <summary>
+        /// Loads the image via NetVips native loader; returns null for unsupported formats.
+        /// </summary>
         private static IImageWrapper? TryLoadWithVips(string sourcePath)
         {
             try
@@ -106,6 +131,9 @@ namespace ImageDealer.Services
             catch { return null; }
         }
 
+        /// <summary>
+        /// Loads the image via System.Drawing and wraps pixel data for NetVips; used for PNG and formats Vips cannot load.
+        /// </summary>
         private static IImageWrapper? TryLoadHybrid(string sourcePath)
         {
             Bitmap? bitmap = null;
@@ -141,58 +169,17 @@ namespace ImageDealer.Services
             }
         }
 
-        #region FFmpeg JPEG-XL Logic
-
-        public async Task<bool> CompressToJpegXLLossyAsync(
-            string sourcePath, string destinationPath,
-            double distance, int effort, bool modular,
-            CancellationToken cancellationToken)
-        {
-            var ffArgs = $"-y -i \"{sourcePath}\" -c:v libjxl -distance {distance} -effort {effort} " +
-                         $"{(modular ? "-modular 1 " : "")}\"{destinationPath}\"";
-            return await RunFfmpegAsync(ffArgs, cancellationToken);
-        }
-
-        public async Task<bool> CompressToJpegXLLosslessAsync(
-            string sourcePath, string destinationPath,
-            int effort,
-            CancellationToken cancellationToken)
-        {
-            var ffArgs = $"-y -i \"{sourcePath}\" -c:v libjxl -distance 0.0 -effort {effort} -modular 1 \"{destinationPath}\"";
-            return await RunFfmpegAsync(ffArgs, cancellationToken);
-        }
-
-        private async Task<bool> RunFfmpegAsync(string args, CancellationToken ct)
-        {
-            try
-            {
-                using var process = new Process
-                {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = "ffmpeg",
-                        Arguments = args,
-                        RedirectStandardError = true,
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    }
-                };
-                process.Start();
-                await process.WaitForExitAsync(ct);
-                return process.ExitCode == 0;
-            }
-            catch { return false; }
-        }
-
-        #endregion
-
-        #region Lifecycle Wrappers
-
+        /// <summary>
+        /// Interface for image wrappers that provide access to the NetVips image and dispose of resources.
+        /// </summary>
         private interface IImageWrapper : IDisposable
         {
             NetVips.Image VipsImage { get; }
         }
 
+        /// <summary>
+        /// Simple wrapper for NetVips image that implements IImageWrapper and disposes of the image.
+        /// </summary>
         private sealed class SimpleImageWrapper : IImageWrapper
         {
             public NetVips.Image VipsImage { get; }
@@ -200,6 +187,9 @@ namespace ImageDealer.Services
             public void Dispose() => VipsImage?.Dispose();
         }
 
+        /// <summary>
+        /// Hybrid wrapper for System.Drawing bitmap and NetVips image that implements IImageWrapper and disposes of resources.
+        /// </summary>
         private sealed class HybridImageWrapper : IImageWrapper
         {
             private readonly Bitmap _bitmap;
@@ -209,8 +199,9 @@ namespace ImageDealer.Services
             public void Dispose() { VipsImage.Dispose(); _bitmap.UnlockBits(_data); _bitmap.Dispose(); }
         }
 
-        #endregion
-
+        /// <summary>
+        /// Disposes the service; currently a no-op but required for IDisposable.
+        /// </summary>
         public void Dispose()
         {
             if (!_disposed) _disposed = true;

@@ -1,5 +1,5 @@
-using ImageDealer.Logging;
 using ImageDealer.Models;
+using ImageDealer.Services;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Shared.Contracts.NamedPipe;
@@ -18,44 +18,53 @@ using System.Threading.Tasks;
 
 namespace ImageDealer.Services.BackgroundServices;
 
+/// <summary>
+/// Listens for UI clients on a named pipe, handles status/start-auto/stop-auto
+/// commands, and pushes live status (folders, network, retry counters) to connected clients.
+/// </summary>
 #pragma warning disable CA1416
 public sealed class NamedPipeServer : BackgroundService
 {
-    private readonly ImageDealerConfiguration _options;
-    private readonly ProcessingControllerService _processingController;
     private readonly ILogger<NamedPipeServer> _logger;
-    private readonly StatusUpdateNotifier _statusNotifier;
-    private readonly INetworkHealthService _networkHealth;
-    private readonly FileLogger _defaultLogger;
+    private readonly IProcessingController _processingController;
+    private readonly IStatusUpdateNotifier _statusNotifier;
+    private readonly IStatusBuilder _statusBuilder;
+    private readonly ImageDealerConfiguration _options;
 
+    /// <summary>Creates the named pipe server with configuration and dependencies.</summary>
     public NamedPipeServer(
         ImageDealerConfiguration options,
-        ProcessingControllerService controller,
+        IProcessingController processingController,
         ILogger<NamedPipeServer> logger,
-        StatusUpdateNotifier statusNotifier,
-        INetworkHealthService networkHealth,
-        [FromKeyedServices("default")] FileLogger defaultLogger)
+        IStatusUpdateNotifier statusNotifier,
+        IStatusBuilder statusBuilder)
     {
         _options = options;
-        _processingController = controller;
+        _processingController = processingController;
         _logger = logger;
         _statusNotifier = statusNotifier;
-        _networkHealth = networkHealth;
-        _defaultLogger = defaultLogger;
+        _statusBuilder = statusBuilder;
     }
 
+    /// <summary>
+    /// Logs the start and delegates to base.
+    /// </summary>
     public override Task StartAsync(CancellationToken ct)
     {
         _logger.LogInformation("NamedPipeServer starting");
         return base.StartAsync(ct);
     }
 
+    /// <summary>
+    /// Logs the stop and delegates to base.
+    /// </summary>
     public override Task StopAsync(CancellationToken ct)
     {
         _logger.LogInformation("NamedPipeServer stopping");
         return base.StopAsync(ct);
     }
 
+    /// <summary>Accepts connections from UI clients, handles commands, and pushes status updates.</summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         int failures = 0;
@@ -70,22 +79,20 @@ public sealed class NamedPipeServer : BackgroundService
         while (!stoppingToken.IsCancellationRequested)
         {
             using var pipe = NamedPipeServerStreamAcl.Create(
-                    _options.NamedPipeName,
-                    PipeDirection.InOut,
-                    1, // maxNumberOfServerInstances
-                    PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous,
-                    0, // default inBufferSize
-                    0, // default outBufferSize
-                    pipeSecurity);
+                pipeName: _options.NamedPipeName,
+                direction: PipeDirection.InOut,
+                maxNumberOfServerInstances: 1,
+                transmissionMode: PipeTransmissionMode.Byte,
+                options: PipeOptions.Asynchronous,
+                inBufferSize: 0,
+                outBufferSize: 0,
+                pipeSecurity: pipeSecurity);
 
             try
             {
                 _logger.LogInformation("Waiting for client on pipe '{Name}'", _options.NamedPipeName);
-                _defaultLogger.Log($"Waiting for client on pipe {_options.NamedPipeName}", "INFO");
                 await pipe.WaitForConnectionAsync(stoppingToken).ConfigureAwait(false);
                 _logger.LogInformation("Client connected");
-                _defaultLogger.Log("Client connected to pipe server", "INFO");
 
                 failures = 0;
 
@@ -108,6 +115,9 @@ public sealed class NamedPipeServer : BackgroundService
         _logger.LogInformation("NamedPipeServer stopped");
     }
 
+    /// <summary>
+    /// Handles a connected client: subscribes to status updates, runs request and write loops in parallel.
+    /// </summary>
     private async Task RunConnectionAsync(StreamString ss, CancellationToken stoppingToken)
     {
         using var connectionCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
@@ -142,6 +152,9 @@ public sealed class NamedPipeServer : BackgroundService
         }
     }
 
+    /// <summary>
+    /// Reads request frames from the client, processes commands, and writes responses to the outbound channel.
+    /// </summary>
     private async Task RunRequestLoopAsync(StreamString ss, Channel<string> outbound, CancellationToken ct)
     {
         try
@@ -177,6 +190,9 @@ public sealed class NamedPipeServer : BackgroundService
         }
     }
 
+    /// <summary>
+    /// Writes outbound frames (status pushes and command responses) to the client.
+    /// </summary>
     private async Task RunWriteLoopAsync(StreamString ss, Channel<string> outbound, CancellationToken ct)
     {
         try
@@ -195,6 +211,9 @@ public sealed class NamedPipeServer : BackgroundService
         }
     }
 
+    /// <summary>
+    /// Dispatches a command (status, start-auto, stop-auto) and returns the JSON response payload.
+    /// </summary>
     private string ProcessCommand(string command)
     {
         try
@@ -214,152 +233,33 @@ public sealed class NamedPipeServer : BackgroundService
         }
     }
 
+    /// <summary>
+    /// Enables auto-processing and returns the updated status JSON.
+    /// </summary>
     private string StartAuto()
     {
         _processingController.StartAuto();
         return BuildStatusJson();
     }
 
+    /// <summary>
+    /// Disables auto-processing and returns the updated status JSON.
+    /// </summary>
     private string StopAuto()
     {
         _processingController.StopAuto();
         return BuildStatusJson();
     }
 
-    private string BuildStatusJson()
-    {
-        string[] extensions = { ".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif", ".jxl" };
+    /// <summary>
+    /// Builds the full status JSON (folders, network, retry counters, product update keys).
+    /// </summary>
+    private string BuildStatusJson() =>
+        JsonSerializer.Serialize(_statusBuilder.Build(), SharedJsonSerializerContext.Default.StatusResponse);
 
-        string[] GetFiles(string folder)
-        {
-            var path = Path.Combine(_options.BasePath, folder);
-            if (!Directory.Exists(path)) return Array.Empty<string>();
-
-            try
-            {
-                return Directory.GetFiles(path)
-                    .Where(f => extensions.Contains(Path.GetExtension(f).ToLowerInvariant()))
-                    .Select(Path.GetFileName)
-                    .OrderBy(n => n)
-                    .ToArray()!;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Error reading files from '{Folder}'", folder);
-                return Array.Empty<string>();
-            }
-        }
-
-        var compressionFailedFolder = string.IsNullOrWhiteSpace(_options.CompressionFailedFolder)
-            ? _options.FailedFolder
-            : _options.CompressionFailedFolder;
-        var uploadFailedFolder = string.IsNullOrWhiteSpace(_options.UploadFailedFolder)
-            ? _options.FailedFolder
-            : _options.UploadFailedFolder;
-        var uploadStagingFailedFolder = string.IsNullOrWhiteSpace(_options.UploadStagingFailedFolder)
-            ? uploadFailedFolder
-            : _options.UploadStagingFailedFolder;
-
-        string[] pendingProductUpdateKeys = Array.Empty<string>();
-        string[] failedProductUpdateKeys = Array.Empty<string>();
-        string[] deadLetterProductUpdateKeys = Array.Empty<string>();
-
-        string[] ReadProductUpdateKeys(string path)
-        {
-            const int maxAttempts = 3;
-
-            for (int attempt = 1; attempt <= maxAttempts; attempt++)
-            {
-                try
-                {
-                    if (!File.Exists(path))
-                        return Array.Empty<string>();
-
-                    var json = File.ReadAllText(path);
-                    return JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.StringArray)
-                           ?? Array.Empty<string>();
-                }
-                catch (IOException ex) when (attempt < maxAttempts)
-                {
-                    _logger.LogDebug(ex,
-                        "Transient IO error reading product update keys from {Path} (attempt {Attempt})",
-                        path, attempt);
-                    Thread.Sleep(10 * attempt);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Error reading product update keys from {Path}", path);
-                    return Array.Empty<string>();
-                }
-            }
-
-            return Array.Empty<string>();
-        }
-
-        var pendingUpdatesPath = Path.Combine(_options.BasePath, "pending-product-updates.json");
-        pendingProductUpdateKeys = ReadProductUpdateKeys(pendingUpdatesPath);
-
-        var failedUpdatesPath = Path.Combine(_options.BasePath, "failed-product-updates.json");
-        failedProductUpdateKeys = ReadProductUpdateKeys(failedUpdatesPath);
-
-        var deadLetterUpdatesPath = Path.Combine(_options.BasePath, "dead-letter-product-updates.json");
-        deadLetterProductUpdateKeys = ReadProductUpdateKeys(deadLetterUpdatesPath);
-
-        int compressionRetryFailures = 0;
-        int uploadStagingRetryFailures = 0;
-        int productUpdateFailures = 0;
-        try
-        {
-            // Best-effort: if these services are registered, expose their consecutive failure counts.
-            if (_processingController is { })
-            {
-                // These services are singletons, so resolving from the root service provider is safe here.
-                var services = Program.HostServices;
-                if (services != null)
-                {
-                    var compressionRetry = services.GetService<CompressionRetryBackgroundService>();
-                    compressionRetryFailures = compressionRetry?.GetConsecutiveFailures() ?? 0;
-
-                    var uploadStagingRetry = services.GetService<UploadStagingRetryBackgroundService>();
-                    uploadStagingRetryFailures = uploadStagingRetry?.GetConsecutiveFailures() ?? 0;
-
-                    var productUpdate = services.GetService<BatchedProductImageUpdateService>();
-                    productUpdateFailures = productUpdate?.GetConsecutiveFailures() ?? 0;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "Failed to read consecutive failure counters for status");
-        }
-
-        var status = new StatusResponse
-        {
-            Status = _processingController.IsAutoEnabled ? "running: auto enabled" : "running: auto disabled",
-            AutoEnabled = _processingController.IsAutoEnabled,
-            Folders = new FolderGroup
-            {
-                Incoming = new FolderFiles { Files = GetFiles(_options.IncomingFolder) },
-                Processing = new FolderFiles { Files = GetFiles(_options.ProcessingFolder) },
-                Uploadable = new FolderFiles { Files = GetFiles(_options.UploadableFolder) },
-                Failed = new FolderFiles { Files = GetFiles(_options.FailedFolder) },
-                CompressionFailed = new FolderFiles { Files = GetFiles(compressionFailedFolder) },
-                UploadFailed = new FolderFiles { Files = GetFiles(uploadFailedFolder) },
-                UploadStagingFailed = new FolderFiles { Files = GetFiles(uploadStagingFailedFolder) }
-            },
-            NetworkOnline = _networkHealth.IsOnline,
-            LastNetworkCheckUtc = _networkHealth.LastCheckUtc,
-            PendingProductUpdateKeys = pendingProductUpdateKeys,
-            FailedProductUpdateKeys = failedProductUpdateKeys,
-            DeadLetterProductUpdateKeys = deadLetterProductUpdateKeys,
-            CompressionRetryConsecutiveFailures = compressionRetryFailures,
-            ProductUpdateConsecutiveFailures = productUpdateFailures,
-            UploadStagingRetryConsecutiveFailures = uploadStagingRetryFailures
-        };
-
-        return JsonSerializer.Serialize(status, SharedJsonSerializerContext.Default.StatusResponse);
-    }
-
+    /// <summary>
+    /// Returns an exponential backoff delay in ms for pipe reconnection attempts.
+    /// </summary>
     private static int GetRetryDelay(int failures) =>
         Math.Min(1000 * (1 << Math.Min(failures, 6)), 30_000);
 }

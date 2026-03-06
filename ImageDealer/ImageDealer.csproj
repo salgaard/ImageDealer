@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="ImageDealer-Shared-Library" Version="1.0.5" />
+    <PackageReference Include="ImageDealer-Shared-Library" Version="1.0.7" />
     <PackageReference Include="JWT" Version="11.0.0" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.2" />
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.2" />
@@ -25,6 +25,16 @@
   <ItemGroup>
     <InternalsVisibleTo Include="ImageDealer.Tests" />
   </ItemGroup>
+
+  <!-- Build DevTools and copy to output for benchmark modes (no ProjectReference to avoid circular dep) -->
+  <Target Name="BuildAndCopyDevTools" AfterTargets="Build">
+    <Exec Command="dotnet build &quot;$(MSBuildThisFileDirectory)..\ImageDealer.DevTools\ImageDealer.DevTools.csproj&quot; -c $(Configuration) -p:BuildProjectReferences=false" IgnoreExitCode="false" />
+    <ItemGroup>
+      <DevToolsFiles Include="..\ImageDealer.DevTools\bin\$(Configuration)\net10.0\ImageDealer.DevTools.dll" />
+      <DevToolsFiles Include="..\ImageDealer.DevTools\bin\$(Configuration)\net10.0\ImageDealer.DevTools.deps.json" />
+    </ItemGroup>
+    <Copy SourceFiles="@(DevToolsFiles)" DestinationFolder="$(OutputPath)" SkipUnchangedFiles="true" />
+  </Target>
 
   <ItemGroup>
     <Folder Include="logs\" />

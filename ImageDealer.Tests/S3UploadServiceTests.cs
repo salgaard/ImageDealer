@@ -26,9 +26,6 @@ public class S3UploadServiceTests
         public OperationResult<S3PresignedPost> Result { get; set; } =
             OperationResult<S3PresignedPost>.Failure("Network", "offline");
 
-        public Task<S3PresignedPost?> GetPresignedPostAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(Result.IsSuccess ? Result.Value : null);
-
         public Task<OperationResult<S3PresignedPost>> GetPresignedPostResultAsync(CancellationToken cancellationToken) =>
             Task.FromResult(Result);
     }

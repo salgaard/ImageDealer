@@ -8,9 +8,14 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Media;
 
 namespace ImageDealerUI;
 
+/// <summary>
+/// Main monitoring and control window that connects to the ImageDealer service
+/// over named pipes and visualises folder contents, retries and network state.
+/// </summary>
 public partial class MainWindow : Window
 {
     private readonly NamedPipeClient _pipeClient;
@@ -18,14 +23,14 @@ public partial class MainWindow : Window
     private readonly CancellationTokenSource _cts = new();
 
     private readonly ObservableCollection<string> _incomingFiles = new();
-    private readonly ObservableCollection<string> _processingFiles = new();
+    private readonly ObservableCollection<string> _compressingFiles = new();
     private readonly ObservableCollection<string> _uploadableList = new();
-    private readonly ObservableCollection<string> _failedFiles = new();
     private readonly ObservableCollection<string> _compressionFailedFiles = new();
     private readonly ObservableCollection<string> _uploadFailedFiles = new();
     private readonly ObservableCollection<string> _uploadStagingFailedFiles = new();
     private readonly ObservableCollection<string> _pendingProductUpdateKeys = new();
     private readonly ObservableCollection<string> _failedProductUpdateKeys = new();
+    private readonly ObservableCollection<string> _deadLetterProductUpdateKeys = new();
 
     public MainWindow(ILogger<MainWindow> logger, NamedPipeClient pipeClient)
     {
@@ -35,14 +40,14 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         IncomingList.ItemsSource = _incomingFiles;
-        ProcessingList.ItemsSource = _processingFiles;
+        CompressingList.ItemsSource = _compressingFiles;
         UploadableList.ItemsSource = _uploadableList;
-        FailedList.ItemsSource = _failedFiles;
         CompressionFailedList.ItemsSource = _compressionFailedFiles;
         UploadFailedList.ItemsSource = _uploadFailedFiles;
         UploadStagingFailedList.ItemsSource = _uploadStagingFailedFiles;
         PendingProductUpdatesList.ItemsSource = _pendingProductUpdateKeys;
         FailedProductUpdatesList.ItemsSource = _failedProductUpdateKeys;
+        DeadLetterProductUpdatesList.ItemsSource = _deadLetterProductUpdateKeys;
 
         _pipeClient.PushReceived += OnPushReceived;
 
@@ -50,15 +55,18 @@ public partial class MainWindow : Window
         _pipeClient.Start();
     }
 
+    /// <summary>Handles Refresh button click; requests status from the service.</summary>
     private void RefreshButton_Click(object sender, RoutedEventArgs e)
         => _ = RefreshStatusAsync();
 
+    /// <summary>Handles Start Auto button click; enables auto-processing.</summary>
     private void StartAutoButton_Click(object sender, RoutedEventArgs e)
         => _ = SendCommandAsync("start-auto", StartAutoButton, "Starting auto processing…");
 
     private void StopAutoButton_Click(object sender, RoutedEventArgs e)
         => _ = SendCommandAsync("stop-auto", StopAutoButton, "Stopping auto processing…");
 
+    /// <summary>Sends a command to the service and applies the returned status.</summary>
     private async Task SendCommandAsync(string command, FrameworkElement button, string pendingText)
     {
         button.IsEnabled = false;
@@ -83,6 +91,7 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>Requests current status from the service and updates the UI.</summary>
     private async Task RefreshStatusAsync()
     {
         try
@@ -116,6 +125,7 @@ public partial class MainWindow : Window
         Dispatcher.InvokeAsync(() => ApplyStatus(status));
     }
 
+    /// <summary>Deserializes JSON to StatusResponse.</summary>
     private static StatusResponse? ParseStatus(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return null;
@@ -139,20 +149,32 @@ public partial class MainWindow : Window
 
         StatusText.Text = $"{status.Status} — {networkText}";
 
+        NetworkIndicator.Fill = status.NetworkOnline
+            ? (Brush)FindResource("OnlineBrush")
+            : (Brush)FindResource("OfflineBrush");
+
+        RetryCountersText.Text = string.Format(
+            "Retries: Compression {0}, Staging {1}, Upload {2}, Product {3}",
+            status.CompressionRetryConsecutiveFailures,
+            status.UploadStagingRetryConsecutiveFailures,
+            status.UploadRetryConsecutiveFailures,
+            status.ProductUpdateConsecutiveFailures);
+
         StartAutoButton.IsEnabled = !status.AutoEnabled;
         StopAutoButton.IsEnabled = status.AutoEnabled;
 
         UpdateCollection(_incomingFiles, status.Folders.Incoming.Files);
-        UpdateCollection(_processingFiles, status.Folders.Processing.Files);
+        UpdateCollection(_compressingFiles, status.Folders.Compressing.Files);
         UpdateCollection(_uploadableList, status.Folders.Uploadable.Files);
-        UpdateCollection(_failedFiles, status.Folders.Failed.Files);
         UpdateCollection(_compressionFailedFiles, status.Folders.CompressionFailed?.Files);
         UpdateCollection(_uploadFailedFiles, status.Folders.UploadFailed?.Files);
         UpdateCollection(_uploadStagingFailedFiles, status.Folders.UploadStagingFailed?.Files);
         UpdateCollection(_pendingProductUpdateKeys, status.PendingProductUpdateKeys);
         UpdateCollection(_failedProductUpdateKeys, status.FailedProductUpdateKeys);
+        UpdateCollection(_deadLetterProductUpdateKeys, status.DeadLetterProductUpdateKeys);
     }
 
+    /// <summary>Replaces collection contents with the given items.</summary>
     private static void UpdateCollection(ObservableCollection<string> collection, string[]? items)
     {
         collection.Clear();
@@ -164,16 +186,19 @@ public partial class MainWindow : Window
     private void ClearAllLists()
     {
         _incomingFiles.Clear();
-        _processingFiles.Clear();
+        _compressingFiles.Clear();
         _uploadableList.Clear();
-        _failedFiles.Clear();
         _compressionFailedFiles.Clear();
         _uploadFailedFiles.Clear();
         _uploadStagingFailedFiles.Clear();
         _pendingProductUpdateKeys.Clear();
         _failedProductUpdateKeys.Clear();
+        _deadLetterProductUpdateKeys.Clear();
+        RetryCountersText.Text = string.Empty;
+        NetworkIndicator.Fill = Brushes.Gray;
     }
 
+    /// <summary>Unsubscribes from pipe client, disposes it, and cancels tokens.</summary>
     protected override async void OnClosed(EventArgs e)
     {
         _pipeClient.PushReceived -= OnPushReceived;
