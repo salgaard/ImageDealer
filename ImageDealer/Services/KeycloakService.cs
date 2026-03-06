@@ -1,4 +1,3 @@
-﻿using ImageDealer.Logging;
 using ImageDealer.Models;
 using ImageDealer.Models.Keycloak;
 using ImageDealer.Serialization;
@@ -6,31 +5,39 @@ using System.Text.Json;
 
 namespace ImageDealer.Services
 {
+    /// <summary>
+    /// Performs OpenID Connect authentication and token refresh against Keycloak.
+    /// </summary>
     public interface IKeycloakService
     {
         Task<TokenResponse> AuthenticateAsync(string username, string password, CancellationToken cancellationToken = default);
         Task<TokenResponse> RefreshTokenAsync(string refreshToken, CancellationToken cancellationToken = default);
     }
 
+    /// <summary>
+    /// HTTP client wrapper that calls Keycloak token endpoints for initial
+    /// login and refresh, with structured logging and error handling.
+    /// </summary>
     public class KeycloakService : IKeycloakService
     {
         private readonly HttpClient _httpClient;
         private readonly KeycloakConfiguration _options;
         private readonly ILogger<KeycloakService> _logger;
-        private readonly FileLogger _defaultLogger;
 
+        /// <summary>Creates the Keycloak service with HTTP client and configuration.</summary>
         public KeycloakService(
             HttpClient httpClient,
             KeycloakConfiguration options,
-            ILogger<KeycloakService> logger,
-            [FromKeyedServices("default")] FileLogger defaultLogger)
+            ILogger<KeycloakService> logger)
         {
             _httpClient = httpClient;
             _options = options;
             _logger = logger;
-            _defaultLogger = defaultLogger;
         }
 
+        /// <summary>
+        /// Authenticates with Keycloak using username/password and returns the token response.
+        /// </summary>
         public async Task<TokenResponse> AuthenticateAsync(
             string username,
             string password,
@@ -56,7 +63,6 @@ namespace ImageDealer.Services
                     var errorContent = await response.Content.ReadAsStringAsync(cancellationToken);
                     _logger.LogError("Keycloak authentication failed: {StatusCode} - {Error}",
                         response.StatusCode, errorContent);
-                    _defaultLogger.Log("Keycloak authentication failed", "ERROR");
                     throw new HttpRequestException(
                         $"Authentication failed: {response.StatusCode}");
                 }
@@ -66,23 +72,23 @@ namespace ImageDealer.Services
 
                 if (token == null || string.IsNullOrEmpty(token.AccessToken))
                 {
-                    _defaultLogger.Log("Invalid token received from Keycloak", "ERROR");
                     throw new InvalidOperationException("Invalid token received from Keycloak");
                 }
 
-                _defaultLogger.Log("User authenticated successfully", "SUCCESS");
                 _logger.LogInformation("User {Username} authenticated successfully", username);
                 return token;
             }
             catch(Exception ex)
             {
-                _defaultLogger.Log($"An error occurred during authentication for user {ex.Message}", "ERROR");
                 _logger.LogError(ex, "An error occurred during authentication for user {Username}", username);
                 throw;
             }
             
         }
 
+        /// <summary>
+        /// Refreshes the access token using the refresh token and returns the new token response.
+        /// </summary>
         public async Task<TokenResponse> RefreshTokenAsync(
             string refreshToken,
             CancellationToken cancellationToken = default)

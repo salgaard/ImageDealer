@@ -1,9 +1,13 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
 
-namespace ImageDealer.Monitoring;
+namespace ImageDealer.DevTools.Monitoring;
 
+/// <summary>
+/// Collects CPU, memory, GC and thread metrics for the current process using
+/// PerformanceCounter (Windows) and process/GC APIs for use by the metrics background service.
+/// </summary>
 #pragma warning disable CA1416
 public sealed class SystemMetricsCollector : IDisposable
 {
@@ -45,6 +49,7 @@ public sealed class SystemMetricsCollector : IDisposable
         }
     }
 
+    /// <summary>Collects a snapshot of CPU, memory, GC and thread metrics.</summary>
     public SystemMetricsSnapshot Collect()
     {
         lock (_lock)
@@ -145,7 +150,7 @@ public sealed class SystemMetricsCollector : IDisposable
                     if (totalMB > 0 && availableMB > 0) break;
                 }
             }
-            catch { /* Unsupported platform — leave at 0 */ }
+            catch { }
         }
     }
 
@@ -173,6 +178,7 @@ public sealed class SystemMetricsCollector : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GlobalMemoryStatusEx([In, Out] MEMORYSTATUSEX lpBuffer);
 
+    /// <summary>Disposes the performance counter and process handle.</summary>
     public void Dispose()
     {
         _cpuCounter?.Dispose();

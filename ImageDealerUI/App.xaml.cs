@@ -1,4 +1,4 @@
-﻿using ImageDealerUI.Models;
+using ImageDealerUI.Models;
 using ImageDealerUI.Services;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,6 +9,10 @@ using System.Windows;
 
 namespace ImageDealerUI
 {
+    /// <summary>
+    /// WPF application bootstrapper that wires up the generic host, loads
+    /// configuration and dependency injection, and shows the main window.
+    /// </summary>
     public partial class App : Application
     {
         private IHost? _host;

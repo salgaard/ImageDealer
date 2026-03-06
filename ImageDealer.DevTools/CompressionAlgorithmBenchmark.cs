@@ -1,4 +1,4 @@
-﻿using ImageDealer.Logging;
+using ImageDealer.DevTools.Logging;
 using NetVips;
 using System;
 using System.Collections.Generic;
@@ -9,9 +9,12 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace ImageDealer.Benchmarks;
+namespace ImageDealer.DevTools;
 
 #pragma warning disable CA1416
+/// <summary>
+/// Benchmarks image compression algorithms (Vips, System.Drawing) for load/save performance and output size.
+/// </summary>
 public sealed class CompressionAlgorithmBenchmark
 {
     private readonly FileLogger _logger;
@@ -19,16 +22,16 @@ public sealed class CompressionAlgorithmBenchmark
     private readonly double[]? _transparencyBackground;
     private readonly string _tempDir;
 
-    // UPDATE 1: The array now returns an IImageWrapper instead of a raw NetVips.Image
     private static readonly (string Name, Func<string, IImageWrapper?> Loader)[] Algorithms =
     [
         ("Vips",                  TryLoadWithVips),
-        //("Skia",                  TryLoadWithSkia),
-        ("SystemDrawing-Copy",    TryLoadWithSystemDrawingOld), // Your old method
-        ("SystemDrawing-Hybrid",  TryLoadHybrid),               // The Zero-Copy method
-        //("Magick",                TryLoadWithMagick)
+        ("SystemDrawing-Copy",    TryLoadWithSystemDrawingOld),
+        ("SystemDrawing-Hybrid",  TryLoadHybrid),
     ];
 
+    /// <summary>
+    /// Creates a benchmark instance with the given quality and optional transparency background.
+    /// </summary>
     public CompressionAlgorithmBenchmark(
         FileLogger logger,
         int quality = 85,
@@ -41,6 +44,9 @@ public sealed class CompressionAlgorithmBenchmark
         Directory.CreateDirectory(_tempDir);
     }
 
+    /// <summary>
+    /// Runs the benchmark for a single file: compresses with each algorithm and logs results.
+    /// </summary>
     public async Task RunAsync(string testFilePath, CancellationToken ct = default)
     {
         _logger.LogSectionStart($"Algorithm Benchmark — {testFilePath} file × {Algorithms.Length} algorithms  Q={_quality}");
@@ -71,10 +77,9 @@ public sealed class CompressionAlgorithmBenchmark
         _logger.LogSectionEnd("Algorithm Benchmark");
 
         try { Directory.Delete(_tempDir, recursive: true); }
-        catch { /* best effort */ }
+        catch { }
     }
 
-    // UPDATE 2: RunSingleAlgorithm now uses the wrapper and disposes it at the very end
     private AlgorithmResult RunSingleAlgorithm(
         string name,
         Func<string, IImageWrapper?> loader,
@@ -111,7 +116,6 @@ public sealed class CompressionAlgorithmBenchmark
         var saveSw = Stopwatch.StartNew();
         try
         {
-            // The using statement guarantees the Bitmap stays locked until saving finishes
             using (wrapper)
             {
                 var image = wrapper.VipsImage;
@@ -147,11 +151,6 @@ public sealed class CompressionAlgorithmBenchmark
         return result;
     }
 
-    // -------------------------------------------------------------------------
-    // Loaders
-    // -------------------------------------------------------------------------
-
-    // UPDATE 3: The Zero-Copy Hybrid Loader
     private static IImageWrapper? TryLoadHybrid(string sourcePath)
     {
         Bitmap? bitmap = null;
@@ -160,7 +159,6 @@ public sealed class CompressionAlgorithmBenchmark
             bitmap = new Bitmap(sourcePath);
             var rect = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
 
-            // Determine format based on extension (PNGs often have Alpha, BMPs rarely do in this context)
             bool isPng = sourcePath.EndsWith(".png", StringComparison.OrdinalIgnoreCase);
             var format = isPng ? PixelFormat.Format32bppPArgb : PixelFormat.Format24bppRgb;
             int bands = isPng ? 4 : 3;
@@ -173,7 +171,6 @@ public sealed class CompressionAlgorithmBenchmark
                 bmpData.Scan0, size, bitmap.Width, bitmap.Height,
                 bands: bands, format: NetVips.Enums.BandFormat.Uchar);
 
-            // Handle padding if the Stride doesn't match Width * bands exactly
             if (bmpData.Stride != bitmap.Width * bands)
             {
                 vipsImage = vipsImage.ExtractArea(0, 0, bitmap.Width, bitmap.Height);
@@ -236,56 +233,6 @@ public sealed class CompressionAlgorithmBenchmark
         catch { return null; }
     }
 
-    //private static IImageWrapper? TryLoadWithSkia(string sourcePath)
-    //{
-    //    try
-    //    {
-    //        using var skBitmap = SKBitmap.Decode(sourcePath);
-    //        if (skBitmap == null) return null;
-
-    //        using var converted = skBitmap.Copy(SKColorType.Rgb888x);
-    //        if (converted == null) return null;
-
-    //        var raw = NetVips.Image.NewFromMemory(
-    //            converted.Pixels,
-    //            converted.Width, converted.Height,
-    //            bands: 4,
-    //            format: NetVips.Enums.BandFormat.Uchar);
-
-    //        var finalImg = raw.ExtractBand(0, n: 3);
-    //        return new SimpleImageWrapper(finalImg);
-    //    }
-    //    catch { return null; }
-    //}
-
-    //private static IImageWrapper? TryLoadWithMagick(string sourcePath)
-    //{
-    //    try
-    //    {
-    //        using var magickImage = new MagickImage(sourcePath);
-    //        magickImage.ColorSpace = ColorSpace.sRGB;
-    //        bool hasAlpha = magickImage.HasAlpha;
-    //        var mapping = hasAlpha ? PixelMapping.RGBA : PixelMapping.RGB;
-    //        int bands = hasAlpha ? 4 : 3;
-    //        var pixels = magickImage.GetPixels().ToByteArray(mapping)
-    //            ?? throw new InvalidOperationException("Magick returned null pixel data");
-
-    //        var img = NetVips.Image.NewFromMemory(
-    //            pixels,
-    //            (int)magickImage.Width, (int)magickImage.Height,
-    //            bands: bands,
-    //            format: NetVips.Enums.BandFormat.Uchar);
-
-    //        return new SimpleImageWrapper(img);
-    //    }
-    //    catch { return null; }
-    //}
-
-    // -------------------------------------------------------------------------
-    // Interfaces & Wrappers
-    // -------------------------------------------------------------------------
-
-    // UPDATE 4: Lifecycle interfaces
     private interface IImageWrapper : IDisposable
     {
         NetVips.Image VipsImage { get; }
@@ -318,10 +265,6 @@ public sealed class CompressionAlgorithmBenchmark
             _bitmap?.Dispose();
         }
     }
-
-    // -------------------------------------------------------------------------
-    // Result types & Loggers
-    // -------------------------------------------------------------------------
 
     private void LogResult(string fileName, string algorithmName, long inputBytes, AlgorithmResult r)
     {

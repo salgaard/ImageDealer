@@ -9,18 +9,27 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageDealer.Services.BackgroundServices;
 
+/// <summary>
+/// Periodically retries staging failures: moves files from the upload-staging-failed folder
+/// back to uploadable so they can be retried. Handles failures that occurred when moving
+/// files into the upload folder (e.g. compressed → uploadable), not S3 upload failures.
+/// Runs only when UploadStagingFailedFolder is configured (non-empty) and auto-processing is enabled.
+/// When UploadStagingFailedFolder is empty, staging failures go to upload_failed and
+/// UploadRetryBackgroundService handles them along with S3 upload failures.
+/// </summary>
 public sealed class UploadStagingRetryBackgroundService : BackgroundService
 {
     private static readonly TimeSpan ScanInterval = TimeSpan.FromSeconds(10);
 
     private readonly ImageDealerConfiguration _options;
-    private readonly ProcessingControllerService _processingController;
+    private readonly IProcessingController _processingController;
     private readonly ILogger<UploadStagingRetryBackgroundService> _logger;
     private int _consecutiveFailures;
 
+    /// <summary>Creates the retry service with configuration and dependencies.</summary>
     public UploadStagingRetryBackgroundService(
         ImageDealerConfiguration options,
-        ProcessingControllerService processingController,
+        IProcessingController processingController,
         ILogger<UploadStagingRetryBackgroundService> logger)
     {
         _options = options;
@@ -28,6 +37,9 @@ public sealed class UploadStagingRetryBackgroundService : BackgroundService
         _logger = logger;
     }
 
+    /// <summary>
+    /// Runs the main loop: periodically moves upload-staging-failed files back to uploadable when auto is enabled.
+    /// </summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation("UploadStagingRetryBackgroundService starting");
@@ -77,28 +89,27 @@ public sealed class UploadStagingRetryBackgroundService : BackgroundService
         _logger.LogInformation("UploadStagingRetryBackgroundService stopping");
     }
 
+    /// <summary>
+    /// Returns the number of consecutive failures in the retry loop; used for status reporting.
+    /// </summary>
     public int GetConsecutiveFailures() => _consecutiveFailures;
 
+    /// <summary>
+    /// Scans the upload-staging-failed folder and moves image files back to uploadable for retry.
+    /// Skips when UploadStagingFailedFolder is empty (UploadRetryBackgroundService handles upload_failed in that case).
+    /// </summary>
     private async Task MoveUploadStagingFailedFilesOnceAsync(CancellationToken ct)
     {
-        var uploadFailedFolder = string.IsNullOrWhiteSpace(_options.UploadFailedFolder)
-            ? _options.FailedFolder
-            : _options.UploadFailedFolder;
-
-        var uploadStagingFailedFolder = string.IsNullOrWhiteSpace(_options.UploadStagingFailedFolder)
-            ? uploadFailedFolder
-            : _options.UploadStagingFailedFolder;
-
-        if (string.IsNullOrWhiteSpace(uploadStagingFailedFolder))
+        if (string.IsNullOrWhiteSpace(_options.UploadStagingFailedFolder))
             return;
 
-        var sourcePath = Path.Combine(_options.BasePath, uploadStagingFailedFolder);
+        var sourcePath = Path.Combine(_options.BasePath, _options.UploadStagingFailedFolder);
         var uploadablePath = Path.Combine(_options.BasePath, _options.UploadableFolder);
 
         if (!Directory.Exists(sourcePath) || !Directory.Exists(uploadablePath))
             return;
 
-        string[] imageExtensions = { ".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif" };
+        var imageExtensions = ImageDealerConstants.SupportedImageExtensions;
 
         var files = new DirectoryInfo(sourcePath)
             .GetFiles()

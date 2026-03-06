@@ -15,7 +15,7 @@ internal static class ImageDealerTestConfig
         {
             BasePath = basePath,
             IncomingFolder = "incoming",
-            FailedFolder = "failed",
+            CompressingFolder = "compressing",
             UploadableFolder = "uploadable",
             CompressionFailedFolder = "compression-failed",
             UploadFailedFolder = "upload-failed",
@@ -24,6 +24,7 @@ internal static class ImageDealerTestConfig
             FailedProductUpdatesFileName = "failed.json",
             ProductUpdateAttemptsFileName = "attempts.json",
             DeadLetterProductUpdatesFileName = "deadletter.json",
+            ProductUpdateDeadLetterCooldownSeconds = 10,
             CompressionRetryMetadataFileName = "compression-retries.json",
             ProductUpdateBatchSize = 10,
             ProductUpdateFlushIntervalMs = 100,

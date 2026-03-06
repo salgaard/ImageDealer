@@ -1,49 +1,48 @@
 using ImageDealer.Models;
+using ImageDealer.Services;
 using Shared.Results;
-using Shared.Serialization;
-using System.Text.Json;
 using System.Threading.Channels;
 
 namespace ImageDealer.Services.BackgroundServices;
 
+/// <summary>
+/// Queue for S3 keys that need to be sent to the Products API; consumed by
+/// <see cref="BatchedProductImageUpdateService"/>.
+/// </summary>
 public interface IProductImageUpdateQueue
 {
+    /// <summary>
+    /// Enqueues an S3 key for batch delivery to the Products API. Keys are persisted
+    /// to the pending JSON file for crash safety.
+    /// </summary>
     ValueTask EnqueueAsync(string s3Key, CancellationToken cancellationToken = default);
 }
 
+/// <summary>
+/// Background service that batches S3 keys and sends product image updates to the
+/// API, persisting pending/failed/dead-letter keys to JSON and reloading them on startup.
+/// </summary>
 public sealed class BatchedProductImageUpdateService : BackgroundService, IProductImageUpdateQueue
 {
     private readonly Channel<string> _channel;
-    private readonly IServiceScopeFactory _scopeFactory;
     private readonly ImageDealerConfiguration _options;
     private readonly ILogger<BatchedProductImageUpdateService> _logger;
-    private readonly string _pendingKeysPath;
-    private readonly string _failedKeysPath;
-    private readonly string _attemptsPath;
-    private readonly string _deadLetterKeysPath;
-    private readonly SemaphoreSlim _pendingFileLock = new(1, 1);
-    private readonly SemaphoreSlim _failedFileLock = new(1, 1);
-    private readonly SemaphoreSlim _attemptsFileLock = new(1, 1);
-    private readonly SemaphoreSlim _deadLetterFileLock = new(1, 1);
+    private readonly IProductUpdateKeyStore _keyStore;
     private readonly IProductImageUpdateService _updateService;
     private readonly INetworkHealthService _networkHealth;
     private int _consecutiveFailures;
 
+    /// <summary>Creates the batch service with configuration and dependencies.</summary>
     public BatchedProductImageUpdateService(
-        IServiceScopeFactory scopeFactory,
         ImageDealerConfiguration options,
         ILogger<BatchedProductImageUpdateService> logger,
+        IProductUpdateKeyStore keyStore,
         IProductImageUpdateService updateService,
         INetworkHealthService networkHealth)
     {
-        _scopeFactory = scopeFactory;
         _options = options;
         _logger = logger;
-        _pendingKeysPath = Path.Combine(options.BasePath, options.PendingProductUpdatesFileName);
-        _failedKeysPath = Path.Combine(options.BasePath, options.FailedProductUpdatesFileName);
-        _attemptsPath = Path.Combine(options.BasePath, options.ProductUpdateAttemptsFileName);
-        _deadLetterKeysPath = Path.Combine(options.BasePath, options.DeadLetterProductUpdatesFileName);
-
+        _keyStore = keyStore;
         _updateService = updateService;
         _networkHealth = networkHealth;
         _channel = Channel.CreateBounded<string>(new BoundedChannelOptions(1000)
@@ -54,9 +53,12 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
         });
     }
 
+    /// <summary>
+    /// Enqueues an S3 key for batch delivery to the Products API; persists to pending file for crash safety.
+    /// </summary>
     public async ValueTask EnqueueAsync(string s3Key, CancellationToken cancellationToken = default)
     {
-        await AddPendingKeysAsync(new[] { s3Key });
+        await _keyStore.AddPendingKeysAsync(new[] { s3Key }, cancellationToken);
 
         if (_channel.Writer.TryWrite(s3Key))
         {
@@ -66,16 +68,21 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
         await _channel.Writer.WriteAsync(s3Key, cancellationToken);
     }
 
+    /// <summary>
+    /// Delegates to the main processing loop.
+    /// </summary>
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
         => ProcessLoopAsync(stoppingToken);
 
+    /// <summary>
+    /// Consumes keys from the channel, batches them, and sends updates to the API with retry and dead-letter handling.
+    /// </summary>
     private async Task ProcessLoopAsync(CancellationToken ct)
     {
-        // Track which keys have been enqueued at startup so we do not double-enqueue
         var startupEnqueued = new HashSet<string>(StringComparer.Ordinal);
 
-        await ReloadPendingKeysAsync(startupEnqueued);
-        await ReloadFailedKeysAsync(startupEnqueued);
+        await ReloadPendingKeysAsync(startupEnqueued, ct);
+        await ReloadFailedKeysAsync(startupEnqueued, ct);
 
         var batch = new List<string>(_options.ProductUpdateBatchSize);
         var reader = _channel.Reader;
@@ -96,7 +103,6 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
                     continue;
                 }
 
-                // Wait for more items until batch is full or the flush interval elapses
                 var deadline = Environment.TickCount64 + _options.ProductUpdateFlushIntervalMs;
 
                 while (batch.Count < _options.ProductUpdateBatchSize)
@@ -124,21 +130,17 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            // Graceful shutdown
         }
         catch (ChannelClosedException)
         {
-            // Channel completed
         }
 
-        // Drain any remaining items on shutdown
         batch.Clear();
         while (reader.TryRead(out var leftover))
             batch.Add(leftover);
 
         if (batch.Count > 0)
         {
-            // Best-effort flush on shutdown with a bounded timeout
             using var shutdownCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             shutdownCts.CancelAfter(TimeSpan.FromSeconds(30));
             try
@@ -147,7 +149,6 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
             }
             catch (OperationCanceledException) when (shutdownCts.IsCancellationRequested)
             {
-                // Give up on remaining items; they are still represented in the pending/failed JSON files
             }
         }
     }
@@ -174,12 +175,10 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
                 if (result.IsSuccess)
                 {
                     _logger.LogDebug("Product image batch update succeeded for {Count} keys", keys.Count);
-                    await RemovePendingKeysAsync(keys);
-                    await RemoveFailedKeysAsync(keys);
-
-                    // Successful update — clear lifetime attempt counters and any dead-letter entries for these keys
-                    await ResetAttemptsAsync(keys);
-                    await RemoveDeadLetterKeysAsync(keys);
+                    await _keyStore.RemovePendingKeysAsync(keys, ct);
+                    await _keyStore.RemoveFailedKeysAsync(keys, ct);
+                    await _keyStore.ResetAttemptsAsync(keys, ct);
+                    await _keyStore.RemoveDeadLetterKeysAsync(keys, ct);
                     return;
                 }
 
@@ -191,10 +190,10 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
                         "Product image batch update returned VALIDATION failure for {Count} keys — marking as dead-letter and not retrying",
                         keys.Count);
 
-                    await RemovePendingKeysAsync(keys);
-                    await RemoveFailedKeysAsync(keys);
-                    await PersistDeadLetterKeysAsync(keys);
-                    await IncrementAttemptsAsync(keys, ct);
+                    await _keyStore.RemovePendingKeysAsync(keys, ct);
+                    await _keyStore.RemoveFailedKeysAsync(keys, ct);
+                    await _keyStore.AddDeadLetterKeysAsync(keys, ct);
+                    _ = await _keyStore.IncrementAttemptsAndClassifyAsync(keys, ct);
                     return;
                 }
 
@@ -236,26 +235,23 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
             "Product image batch update failed after {Max} attempts for {Count} keys, persisting to disk",
             maxAttempts, keys.Count);
 
-        await RemovePendingKeysAsync(keys);
+        await _keyStore.RemovePendingKeysAsync(keys, ct);
 
-        // Update lifetime attempts and classify keys into those to retry vs dead-letter
-        var (toRetry, toDeadLetter) = await IncrementAttemptsAndClassifyAsync(keys, ct);
+        var (toRetry, toDeadLetter) = await _keyStore.IncrementAttemptsAndClassifyAsync(keys, ct);
 
         if (toDeadLetter.Count > 0)
         {
-            await PersistDeadLetterKeysAsync(toDeadLetter);
-            await RemoveFailedKeysAsync(toDeadLetter);
+            await _keyStore.AddDeadLetterKeysAsync(toDeadLetter, ct);
+            await _keyStore.RemoveFailedKeysAsync(toDeadLetter, ct);
         }
 
         if (toRetry.Count == 0)
             return;
 
-        await PersistFailedKeysAsync(toRetry);
+        await _keyStore.AddFailedKeysAsync(toRetry, ct);
 
-        // Re-enqueue only keys that are still eligible for retry
         try
         {
-            // Back off a bit before retrying to avoid hammering the API
             await Task.Delay(TimeSpan.FromMinutes(1), ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -269,424 +265,51 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
         }
     }
 
+    /// <summary>
+    /// Returns the number of consecutive failures; used for status reporting.
+    /// </summary>
     public int GetConsecutiveFailures() => _consecutiveFailures;
 
-    private async Task ResetAttemptsAsync(IEnumerable<string> keys)
+    private async Task ReloadPendingKeysAsync(ISet<string> alreadyEnqueued, CancellationToken ct)
     {
         try
         {
-            await _attemptsFileLock.WaitAsync();
-            if (!File.Exists(_attemptsPath))
-                return;
+            var keys = await _keyStore.GetPendingKeysAsync(ct);
+            if (keys.Count == 0) return;
 
-            var json = await File.ReadAllTextAsync(_attemptsPath);
-            var existing = JsonSerializer.Deserialize<Dictionary<string, int>>(json) ??
-                           new Dictionary<string, int>(StringComparer.Ordinal);
-
-            var removeSet = new HashSet<string>(keys, StringComparer.Ordinal);
-            foreach (var key in removeSet)
+            _logger.LogInformation("Re-enqueueing {Count} pending product update keys", keys.Count);
+            foreach (var key in keys)
             {
-                existing.Remove(key);
+                if (alreadyEnqueued.Add(key))
+                    _channel.Writer.TryWrite(key);
             }
-
-            var newJson = JsonSerializer.Serialize(existing);
-            await WriteJsonWithRetryAsync(_attemptsPath, newJson);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to reset lifetime attempt counters for product update keys");
-        }
-        finally
-        {
-            _attemptsFileLock.Release();
+            _logger.LogError(ex, "Failed to reload pending keys");
         }
     }
 
-    private async Task<(List<string> ToRetry, List<string> ToDeadLetter)> IncrementAttemptsAndClassifyAsync(
-        IEnumerable<string> keys,
-        CancellationToken ct)
+    private async Task ReloadFailedKeysAsync(ISet<string> alreadyEnqueued, CancellationToken ct)
     {
-        var toRetry = new List<string>();
-        var toDeadLetter = new List<string>();
-
         try
         {
-            await _attemptsFileLock.WaitAsync(ct);
+            var keys = await _keyStore.GetFailedKeysAsync(ct);
+            if (keys.Count == 0) return;
 
-            Dictionary<string, int> existing;
-            if (File.Exists(_attemptsPath))
-            {
-                var json = await File.ReadAllTextAsync(_attemptsPath, ct);
-                existing = JsonSerializer.Deserialize<Dictionary<string, int>>(json) ??
-                           new Dictionary<string, int>(StringComparer.Ordinal);
-            }
-            else
-            {
-                existing = new Dictionary<string, int>(StringComparer.Ordinal);
-            }
+            _logger.LogInformation("Re-enqueueing {Count} previously failed product update keys", keys.Count);
 
-            var maxLifetimeAttempts = _options.ProductUpdateMaxLifetimeAttempts > 0
-                ? _options.ProductUpdateMaxLifetimeAttempts
-                : 20;
+            await _keyStore.AddPendingKeysAsync(keys, ct);
 
             foreach (var key in keys)
             {
-                existing.TryGetValue(key, out var attempts);
-                attempts++;
-                existing[key] = attempts;
-
-                if (attempts >= maxLifetimeAttempts)
-                    toDeadLetter.Add(key);
-                else
-                    toRetry.Add(key);
-            }
-
-            var newJson = JsonSerializer.Serialize(existing);
-            await WriteJsonWithRetryAsync(_attemptsPath, newJson);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to update product update lifetime attempt counters");
-            // On error, conservatively classify all keys as retryable to avoid accidental drops.
-            toRetry = keys.ToList();
-            toDeadLetter.Clear();
-        }
-        finally
-        {
-            _attemptsFileLock.Release();
-        }
-
-        return (toRetry, toDeadLetter);
-    }
-
-    private async Task IncrementAttemptsAsync(IEnumerable<string> keys, CancellationToken ct)
-    {
-        _ = await IncrementAttemptsAndClassifyAsync(keys, ct);
-    }
-
-    private async Task PersistDeadLetterKeysAsync(IEnumerable<string> keys)
-    {
-        try
-        {
-            await _deadLetterFileLock.WaitAsync();
-
-            List<string> existing = [];
-            if (File.Exists(_deadLetterKeysPath))
-            {
-                var json = await File.ReadAllTextAsync(_deadLetterKeysPath);
-                existing = JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString) ?? [];
-            }
-
-            var set = new HashSet<string>(existing, StringComparer.Ordinal);
-            foreach (var key in keys)
-                set.Add(key);
-
-            var newJson = JsonSerializer.Serialize(set.ToList(), SharedJsonSerializerContext.Default.ListString);
-            await WriteJsonWithRetryAsync(_deadLetterKeysPath, newJson);
-
-            _logger.LogWarning("Persisted {Count} dead-letter product update keys to {Path}", keys.Count(), _deadLetterKeysPath);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to persist dead-letter product update keys to disk: {Keys}",
-                string.Join(", ", keys));
-        }
-        finally
-        {
-            _deadLetterFileLock.Release();
-        }
-    }
-
-    private async Task RemoveDeadLetterKeysAsync(IEnumerable<string> keys)
-    {
-        try
-        {
-            await _deadLetterFileLock.WaitAsync();
-
-            if (!File.Exists(_deadLetterKeysPath))
-                return;
-
-            var json = await File.ReadAllTextAsync(_deadLetterKeysPath);
-            var existing = JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString) ?? [];
-
-            if (existing.Count == 0)
-                return;
-
-            var removeSet = new HashSet<string>(keys, StringComparer.Ordinal);
-            var remaining = existing.Where(k => !removeSet.Contains(k)).ToList();
-
-            if (remaining.Count == 0)
-            {
-                File.Delete(_deadLetterKeysPath);
-                _logger.LogDebug("Deleted empty dead-letter product update keys file at {Path}", _deadLetterKeysPath);
-            }
-            else
-            {
-                var newJson = JsonSerializer.Serialize(remaining, SharedJsonSerializerContext.Default.ListString);
-                await WriteJsonWithRetryAsync(_deadLetterKeysPath, newJson);
-                _logger.LogDebug("Updated dead-letter product update keys file at {Path}, remaining keys {Count}", _deadLetterKeysPath, remaining.Count);
+                if (alreadyEnqueued.Add(key))
+                    _channel.Writer.TryWrite(key);
             }
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to remove dead-letter product update keys from disk: {Keys}",
-                string.Join(", ", keys));
-        }
-        finally
-        {
-            _deadLetterFileLock.Release();
+            _logger.LogError(ex, "Failed to reload failed keys");
         }
     }
-
-    private async Task PersistFailedKeysAsync(List<string> keys)
-    {
-        try
-        {
-            await _failedFileLock.WaitAsync();
-            try
-            {
-                List<string> existing = [];
-                if (File.Exists(_failedKeysPath))
-                {
-                    var json = await File.ReadAllTextAsync(_failedKeysPath);
-                    existing = JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString) ?? [];
-                }
-
-                // Merge and deduplicate
-                var set = new HashSet<string>(existing, StringComparer.Ordinal);
-                foreach (var key in keys)
-                    set.Add(key);
-
-                var newJson = JsonSerializer.Serialize(set.ToList(), SharedJsonSerializerContext.Default.ListString);
-                await WriteJsonWithRetryAsync(_failedKeysPath, newJson);
-            }
-            finally
-            {
-                _failedFileLock.Release();
-            }
-
-            _logger.LogWarning("Persisted {Count} failed product update keys to {Path}", keys.Count, _failedKeysPath);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to persist {Count} failed product update keys to disk: {Keys}",
-                keys.Count, string.Join(", ", keys));
-        }
-    }
-
-    private async Task ReloadPendingKeysAsync(ISet<string> alreadyEnqueued)
-    {
-        try
-        {
-            await _pendingFileLock.WaitAsync();
-            try
-            {
-                if (!File.Exists(_pendingKeysPath)) return;
-
-                var json = await File.ReadAllTextAsync(_pendingKeysPath);
-                var keys = JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString);
-
-                if (keys is not { Count: > 0 })
-                    return;
-
-                _logger.LogInformation("Re-enqueueing {Count} pending product update keys", keys.Count);
-                foreach (var key in keys)
-                {
-                    if (alreadyEnqueued.Add(key))
-                        _channel.Writer.TryWrite(key);
-                }
-            }
-            finally
-            {
-                _pendingFileLock.Release();
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to reload pending keys from {Path}", _pendingKeysPath);
-        }
-    }
-
-    private async Task ReloadFailedKeysAsync(ISet<string> alreadyEnqueued)
-    {
-        try
-        {
-            await _failedFileLock.WaitAsync();
-            try
-            {
-                if (!File.Exists(_failedKeysPath)) return;
-
-                var json = await File.ReadAllTextAsync(_failedKeysPath);
-                var keys = JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString);
-
-                if (keys is not { Count: > 0 })
-                    return;
-
-                _logger.LogInformation("Re-enqueueing {Count} previously failed product update keys", keys.Count);
-
-                // Ensure these are represented in the pending file as well for crash-safety
-                await AddPendingKeysAsync(keys);
-
-                foreach (var key in keys)
-                {
-                    if (alreadyEnqueued.Add(key))
-                        _channel.Writer.TryWrite(key);
-                }
-            }
-            finally
-            {
-                _failedFileLock.Release();
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to reload failed keys from {Path}", _failedKeysPath);
-        }
-    }
-
-    private async Task AddPendingKeysAsync(IEnumerable<string> keys)
-    {
-        try
-        {
-            await _pendingFileLock.WaitAsync();
-            try
-            {
-                List<string> existing = [];
-                if (File.Exists(_pendingKeysPath))
-                {
-                    var json = await File.ReadAllTextAsync(_pendingKeysPath);
-                    existing = JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString) ?? [];
-                }
-
-                var set = new HashSet<string>(existing, StringComparer.Ordinal);
-                foreach (var key in keys)
-                    set.Add(key);
-
-                var newJson = JsonSerializer.Serialize(set.ToList(), SharedJsonSerializerContext.Default.ListString);
-                await WriteJsonWithRetryAsync(_pendingKeysPath, newJson);
-            }
-            finally
-            {
-                _pendingFileLock.Release();
-            }
-
-            _logger.LogDebug("Persisted {Count} pending product update keys to {Path}", keys.Count(), _pendingKeysPath);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to persist pending product update keys to disk: {Keys}",
-                string.Join(", ", keys));
-            throw;
-        }
-    }
-
-    private async Task RemovePendingKeysAsync(IEnumerable<string> keys)
-    {
-        try
-        {
-            await _pendingFileLock.WaitAsync();
-            try
-            {
-                if (!File.Exists(_pendingKeysPath)) return;
-
-                var json = await File.ReadAllTextAsync(_pendingKeysPath);
-                var existing = JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString) ?? [];
-
-                if (existing.Count == 0) return;
-
-                var removeSet = new HashSet<string>(keys, StringComparer.Ordinal);
-                var remaining = existing.Where(k => !removeSet.Contains(k)).ToList();
-
-                if (remaining.Count == 0)
-                {
-                    File.Delete(_pendingKeysPath);
-                    _logger.LogDebug("Deleted empty pending product update keys file at {Path}", _pendingKeysPath);
-                }
-                else
-                {
-                    var newJson = JsonSerializer.Serialize(remaining, SharedJsonSerializerContext.Default.ListString);
-                    await WriteJsonWithRetryAsync(_pendingKeysPath, newJson);
-                    _logger.LogDebug("Updated pending product update keys file at {Path}, remaining keys {Count}", _pendingKeysPath, remaining.Count);
-                }
-            }
-            finally
-            {
-                _pendingFileLock.Release();
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to remove pending product update keys from disk: {Keys}",
-                string.Join(", ", keys));
-        }
-    }
-
-    private async Task RemoveFailedKeysAsync(IEnumerable<string> keys)
-    {
-        try
-        {
-            await _failedFileLock.WaitAsync();
-            try
-            {
-                if (!File.Exists(_failedKeysPath)) return;
-
-                var json = await File.ReadAllTextAsync(_failedKeysPath);
-                var existing = JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString) ?? [];
-
-                if (existing.Count == 0) return;
-
-                var removeSet = new HashSet<string>(keys, StringComparer.Ordinal);
-                var remaining = existing.Where(k => !removeSet.Contains(k)).ToList();
-
-                if (remaining.Count == 0)
-                {
-                    File.Delete(_failedKeysPath);
-                    _logger.LogDebug("Deleted empty failed product update keys file at {Path}", _failedKeysPath);
-                }
-                else
-                {
-                    var newJson = JsonSerializer.Serialize(remaining, SharedJsonSerializerContext.Default.ListString);
-                    await WriteJsonWithRetryAsync(_failedKeysPath, newJson);
-                    _logger.LogDebug("Updated failed product update keys file at {Path}, remaining keys {Count}", _failedKeysPath, remaining.Count);
-                }
-            }
-            finally
-            {
-                _failedFileLock.Release();
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to remove failed product update keys from disk: {Keys}",
-                string.Join(", ", keys));
-        }
-    }
-
-    private static async Task WriteJsonWithRetryAsync(string path, string json, int maxAttempts = 5, int initialDelayMs = 20)
-    {
-        for (int attempt = 1; attempt <= maxAttempts; attempt++)
-        {
-            try
-            {
-                // Explicitly allow concurrent readers while we write these small JSON payloads.
-                using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read);
-                using var writer = new StreamWriter(stream);
-                await writer.WriteAsync(json);
-                await writer.FlushAsync();
-                return;
-            }
-            catch (IOException) when (attempt < maxAttempts)
-            {
-                // Likely a transient sharing violation; back off briefly and retry.
-                await Task.Delay(initialDelayMs * attempt);
-            }
-        }
-
-        // Final attempt; let any IOException propagate so callers can log appropriately.
-        using var finalStream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read);
-        using var finalWriter = new StreamWriter(finalStream);
-        await finalWriter.WriteAsync(json);
-        await finalWriter.FlushAsync();
-    }
-
 }

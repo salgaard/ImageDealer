@@ -1,5 +1,6 @@
 using System.Text.Json;
 using ImageDealer.Models;
+using ImageDealer.Services;
 using ImageDealer.Services.BackgroundServices;
 using ImageDealer.IntegrationTests.Fakes;
 using ImageDealer.IntegrationTests.TestHelpers;
@@ -21,15 +22,16 @@ public class BatchedProductImageUpdateServiceIntegrationTests
         var services = new ServiceCollection();
         services.AddLogging(b => b.AddDebug());
         services.AddSingleton(options);
+        services.AddSingleton<IProductUpdateKeyStore, ProductUpdateKeyStore>();
         var provider = services.BuildServiceProvider();
 
-        var scopeFactory = provider.GetRequiredService<IServiceScopeFactory>();
         var logger = provider.GetRequiredService<ILogger<BatchedProductImageUpdateService>>();
+        var keyStore = provider.GetRequiredService<IProductUpdateKeyStore>();
         var updateService = new FakeProductImageUpdateService();
         var network = new FakeNetworkHealthService { };
         network.SetOnline(true);
 
-        var service = new BatchedProductImageUpdateService(scopeFactory, options, logger, updateService, network);
+        var service = new BatchedProductImageUpdateService(options, logger, keyStore, updateService, network);
         return (service, updateService, network, basePath, options);
     }
 
@@ -91,8 +93,8 @@ public class BatchedProductImageUpdateServiceIntegrationTests
 
         Assert.True(File.Exists(deadLetterPath));
         var deadJson = await File.ReadAllTextAsync(deadLetterPath);
-        var deadKeys = JsonSerializer.Deserialize<List<string>>(deadJson) ?? new();
-        Assert.Contains("k1", deadKeys);
+        var deadDict = JsonSerializer.Deserialize<Dictionary<string, string>>(deadJson) ?? new();
+        Assert.Contains("k1", deadDict.Keys);
     }
 
     [Fact]

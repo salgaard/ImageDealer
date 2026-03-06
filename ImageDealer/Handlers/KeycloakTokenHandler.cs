@@ -1,10 +1,14 @@
-﻿using ImageDealer.Services;
+using ImageDealer.Services;
 using System;
 using System.Collections.Generic;
 using System.Text;
 
 namespace ImageDealer.Handlers
 {
+    /// <summary>
+    /// HTTP message handler that attaches the current Keycloak access token to
+    /// outbound API requests as a Bearer header.
+    /// </summary>
     public class KeycloakTokenHandler : DelegatingHandler
     {
         private readonly IKeycloakTokenCache _tokenCache;
@@ -14,6 +18,7 @@ namespace ImageDealer.Handlers
             _tokenCache = tokenCache;
         }
 
+        /// <summary>Adds the current Bearer token to the request and sends it.</summary>
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)

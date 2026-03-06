@@ -10,25 +10,30 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageDealer.Services
 {
+    /// <summary>
+    /// Watches the uploadable folder, uploads batches to S3 and enqueues product
+    /// updates; respects auto-processing and network health.
+    /// </summary>
     public class ImageUploadBackgroundService : BackgroundService
     {
         private readonly IHostApplicationLifetime _lifetime;
         private readonly ILogger<ImageUploadBackgroundService> _logger;
         private readonly IFileProcessorService _fileProcessor;
         private readonly ImageDealerConfiguration _options;
-        private readonly ProcessingControllerService _processingController;
-        private readonly StatusUpdateNotifier _statusNotifier;
+        private readonly IProcessingController _processingController;
+        private readonly IStatusUpdateNotifier _statusNotifier;
         private readonly INetworkHealthService _networkHealth;
         private readonly SemaphoreSlim _signal = new(0, 1);
-        private FileSystemWatcher? _watcher;
+        private IFolderWatcher? _folderWatcher;
 
+        /// <summary>Creates the upload background service with file processor and configuration.</summary>
         public ImageUploadBackgroundService(
             ILogger<ImageUploadBackgroundService> logger,
             IFileProcessorService fileProcessor,
             ImageDealerConfiguration options,
-            ProcessingControllerService processingController,
+            IProcessingController processingController,
             IHostApplicationLifetime lifetime,
-            StatusUpdateNotifier statusNotifier,
+            IStatusUpdateNotifier statusNotifier,
             INetworkHealthService networkHealth)
         {
             _logger = logger;
@@ -40,6 +45,9 @@ namespace ImageDealer.Services
             _networkHealth = networkHealth;
         }
 
+        /// <summary>
+        /// Runs the main loop: waits for auto-enabled and network online, then uploads batches until auto is disabled or stopped.
+        /// </summary>
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
             _logger.LogInformation("ImageUploader background service starting");
@@ -64,6 +72,9 @@ namespace ImageDealer.Services
             _logger.LogInformation("ImageUploader background service stopping");
         }
 
+        /// <summary>
+        /// Runs the upload loop: waits for file events or timeout, polls batches, and uploads to S3 until auto is disabled.
+        /// </summary>
         private async Task RunUploadLoopAsync(CancellationToken stoppingToken)
         {
             var signalTask = _signal.WaitAsync(stoppingToken);
@@ -129,36 +140,18 @@ namespace ImageDealer.Services
         private void StartWatcher()
         {
             var watchPath = Path.Combine(_options.BasePath, _options.UploadableFolder);
-            _watcher = new FileSystemWatcher(watchPath)
-            {
-                EnableRaisingEvents = true,
-                IncludeSubdirectories = false,
-                NotifyFilter = NotifyFilters.FileName,
-                InternalBufferSize = 64 * 1024
-            };
-
-            _watcher.Created += OnFileEvent;
-
-            _watcher.Error += (_, e) =>
-            {
-                _logger.LogError(e.GetException(), "FileSystemWatcher error — attempting restart");
-                try
-                {
-                    _watcher!.EnableRaisingEvents = false;
-                    _watcher!.EnableRaisingEvents = true;
-                    _logger.LogInformation("FileSystemWatcher restarted successfully");
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogCritical(ex, "FileSystemWatcher restart failed — falling back to 5-minute polling");
-                }
-
-                Signal();
-            };
+            _folderWatcher = new FolderWatcherService(
+                _logger,
+                watchPath,
+                NotifyFilters.FileName,
+                subscribeToChanged: false);
+            _folderWatcher.FilesArrived += (_, _) => Signal();
+            _folderWatcher.Start();
         }
 
-        private void OnFileEvent(object sender, FileSystemEventArgs e) => Signal();
-
+        /// <summary>
+        /// Releases the semaphore to wake the upload loop; ignores SemaphoreFullException.
+        /// </summary>
         private void Signal()
         {
             try
@@ -167,10 +160,10 @@ namespace ImageDealer.Services
             }
             catch (SemaphoreFullException)
             {
-                // Already signaled — a pending check is queued, nothing to do
             }
         }
 
+        /// <summary>Starts the uploadable folder watcher before running the upload loop.</summary>
         public override Task StartAsync(CancellationToken cancellationToken)
         {
             _logger.LogInformation("ImageUploader service is starting");
@@ -189,15 +182,21 @@ namespace ImageDealer.Services
             return base.StartAsync(cancellationToken);
         }
 
+        /// <summary>
+        /// Logs the stop and delegates to base.
+        /// </summary>
         public override Task StopAsync(CancellationToken cancellationToken)
         {
             _logger.LogInformation("ImageUploader service is stopping");
             return base.StopAsync(cancellationToken);
         }
 
+        /// <summary>
+        /// Disposes the folder watcher and semaphore.
+        /// </summary>
         public override void Dispose()
         {
-            _watcher?.Dispose();
+            _folderWatcher?.Dispose();
             _signal.Dispose();
             base.Dispose();
         }

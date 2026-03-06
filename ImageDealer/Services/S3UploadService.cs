@@ -1,4 +1,5 @@
 using ImageDealer.Models;
+using Shared.Contracts.Responses;
 using Shared.Results;
 using System;
 using System.Net.Http;
@@ -6,11 +7,18 @@ using ImageDealer.Services.BackgroundServices;
 
 namespace ImageDealer.Services
 {
+    /// <summary>
+    /// Abstraction for uploading a single image file to S3 via presigned POST.
+    /// </summary>
     public interface IS3UploadService
     {
         Task<UploadResult> UploadImageAsync(string filePath, string fileName, CancellationToken cancellationToken);
     }
 
+    /// <summary>
+    /// Uploads compressed images to S3 using presigned POST URLs from the API,
+    /// respecting network health and returning structured success/failure results.
+    /// </summary>
     public sealed class S3UploadService : IS3UploadService
     {
         private readonly HttpClient _httpClient;
@@ -18,6 +26,7 @@ namespace ImageDealer.Services
         private readonly ILogger<S3UploadService> _logger;
         private readonly INetworkHealthService _networkHealth;
 
+        /// <summary>Creates the upload service with HTTP client, presigned URL service, and network health.</summary>
         public S3UploadService(
             HttpClient httpClient,
             IS3UrlService s3PresignedUrlService,
@@ -30,6 +39,10 @@ namespace ImageDealer.Services
             _networkHealth = networkHealth;
         }
 
+        /// <summary>
+        /// Uploads a single image file to S3 via presigned POST, checking network health
+        /// and returning a structured result with success/failure reason.
+        /// </summary>
         public async Task<UploadResult> UploadImageAsync(string filePath, string fileName, CancellationToken cancellationToken)
         {
             try
@@ -82,29 +95,15 @@ namespace ImageDealer.Services
                 }
 
                 using var fileStream = File.OpenRead(filePath);
-                using var content = new MultipartFormDataContent();
-                string? s3Key = null;
-                foreach (var field in presignedResult.Value.Fields)
-                {
-                    if (field.Key.Equals("key", StringComparison.OrdinalIgnoreCase))
-                    {
-                        s3Key = field.Value.Replace("${filename}", fileName);
-                        content.Add(new StringContent(s3Key), field.Key);
-                    }
-                    else
-                    {
-                        content.Add(new StringContent(field.Value), field.Key);
-                    }
-                }
-
-                content.Add(new StringContent("image/jpeg"), "Content-Type");
-                var fileContent = new StreamContent(fileStream);
-                content.Add(fileContent, "file", fileName);
+                var (content, s3Key) = BuildMultipartContent(presignedResult.Value, fileName, fileStream);
 
                 HttpResponseMessage response;
                 try
                 {
-                    response = await _httpClient.PostAsync(presignedResult.Value.Url, content, cancellationToken);
+                    using (content)
+                    {
+                        response = await _httpClient.PostAsync(presignedResult.Value.Url, content, cancellationToken);
+                    }
                 }
                 catch (HttpRequestException ex)
                 {
@@ -162,6 +161,36 @@ namespace ImageDealer.Services
                     FailureReason = UploadFailureReason.Unknown
                 };
             }
+        }
+
+        /// <summary>
+        /// Builds multipart form content for S3 presigned POST with form fields and file stream.
+        /// </summary>
+        private static (MultipartFormDataContent content, string? s3Key) BuildMultipartContent(
+            S3PresignedPost presigned,
+            string fileName,
+            Stream fileStream)
+        {
+            var content = new MultipartFormDataContent();
+            string? s3Key = null;
+
+            foreach (var field in presigned.Fields)
+            {
+                if (field.Key.Equals("key", StringComparison.OrdinalIgnoreCase))
+                {
+                    s3Key = field.Value.Replace("${filename}", fileName);
+                    content.Add(new StringContent(s3Key), field.Key);
+                }
+                else
+                {
+                    content.Add(new StringContent(field.Value), field.Key);
+                }
+            }
+
+            content.Add(new StringContent("image/jpeg"), "Content-Type");
+            content.Add(new StreamContent(fileStream), "file", fileName);
+
+            return (content, s3Key);
         }
     }
 }

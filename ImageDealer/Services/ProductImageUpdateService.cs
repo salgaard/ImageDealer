@@ -11,36 +11,39 @@ using System.IO;
 
 namespace ImageDealer.Services
 {
+    /// <summary>
+    /// Sends batched product image update requests to the ImageDealer API
+    /// to associate S3 keys with product records.
+    /// </summary>
     public interface IProductImageUpdateService
     {
-        Task<bool> UpdateProductImagesBatchAsync(List<string> s3Keys, CancellationToken cancellationToken);
-
         /// <summary>
-        /// New result-based API that returns rich success/error information
-        /// while preserving existing logging side effects.
+        /// Sends a batch of S3 keys to the Products API and returns a structured result with success/error details.
         /// </summary>
         Task<OperationResult<UpdateProductImagesResponse>> UpdateProductImagesBatchAsyncResult(
             List<string> s3Keys,
             CancellationToken cancellationToken);
     }
 
+    /// <summary>
+    /// Calls the Products API to update product records with S3 image keys in
+    /// batches, parsing responses and mapping HTTP/validation errors to results.
+    /// </summary>
     public sealed class ProductImageUpdateService : IProductImageUpdateService
     {
         private readonly HttpClient _httpClient;
         private readonly ILogger<ProductImageUpdateService> _logger;
 
+        /// <summary>Creates the product update service with HTTP client and logger.</summary>
         public ProductImageUpdateService(HttpClient httpClient, ILogger<ProductImageUpdateService> logger)
         {
             _httpClient = httpClient;
             _logger = logger;
         }
 
-        public async Task<bool> UpdateProductImagesBatchAsync(List<string> s3Keys, CancellationToken cancellationToken)
-        {
-            var result = await UpdateProductImagesBatchAsyncResult(s3Keys, cancellationToken);
-            return result.IsSuccess;
-        }
-
+        /// <summary>
+        /// Sends a batch of S3 keys to the Products API and returns a structured result with success/error details.
+        /// </summary>
         public async Task<OperationResult<UpdateProductImagesResponse>> UpdateProductImagesBatchAsyncResult(
             List<string> s3Keys,
             CancellationToken cancellationToken)
@@ -124,9 +127,11 @@ namespace ImageDealer.Services
             }
         }
 
+        /// <summary>
+        /// Maps an exception to a short error code (Timeout, Network, Validation, or Unexpected) for API responses.
+        /// </summary>
         private static string ClassifyException(Exception ex)
         {
-            // Unwrap inner exceptions to find the most relevant network/timeout cause
             while (ex.InnerException is { } inner &&
                    (ex is AggregateException ||
                     ex is HttpRequestException ||

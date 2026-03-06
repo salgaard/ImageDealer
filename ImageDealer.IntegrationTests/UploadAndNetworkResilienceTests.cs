@@ -59,7 +59,6 @@ public class UploadAndNetworkResilienceTests
         var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
         options.UploadableFolder = "uploadable";
         options.UploadFailedFolder = "upload-failed";
-        options.FailedFolder = "failed";
         options.MaxConcurrentUploads = 1;
         options.MaxConcurrentCompressions = 1;
         options.MaxRetryAttempts = 2;
@@ -78,26 +77,15 @@ public class UploadAndNetworkResilienceTests
         var uploadSvc = new FakeS3UploadService(network);
         var queue = new FakeUpdateQueue();
 
-        var compressionLogger = new ImageDealer.Logging.FileLogger(Path.Combine(basePath, "compression.log"), enabled: false);
-        var uploadLogger = new ImageDealer.Logging.FileLogger(Path.Combine(basePath, "upload.log"), enabled: false);
-        var metricsLogger = new ImageDealer.Logging.FileLogger(Path.Combine(basePath, "metrics.log"), enabled: false);
-        var algoLogger = new ImageDealer.Logging.FileLogger(Path.Combine(basePath, "compression_algo.log"), enabled: false);
-
         var status = new StatusUpdateNotifier();
-        var metrics = new ImageDealer.Monitoring.SystemMetricsCollector(NullLogger<ImageDealer.Monitoring.SystemMetricsCollector>.Instance);
 
         var fileProcessor = new FileProcessorService(
             options,
             compressionService: null!,
             uploadSvc,
             NullLogger<FileProcessorService>.Instance,
-            metricsLogger,
-            compressionLogger,
-            uploadLogger,
-            algoLogger,
             status,
-            queue,
-            metrics);
+            queue);
 
         var batch = new DirectoryInfo(uploadablePath).GetFiles();
 

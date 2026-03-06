@@ -1,6 +1,4 @@
-using ImageDealer.Logging;
 using ImageDealer.Models;
-using ImageDealer.Monitoring;
 using ImageDealer.Services;
 using ImageDealer.Services.BackgroundServices;
 using ImageDealer.Tests.TestHelpers;
@@ -45,7 +43,6 @@ public class FileProcessorUploadBatchTests
     {
         options.BasePath = basePath;
         options.UploadFailedFolder = "upload-failed";
-        options.FailedFolder = "failed";
         options.UploadableFolder = "uploadable";
         options.MaxConcurrentUploads = 1;
         options.MaxConcurrentCompressions = 1;
@@ -53,29 +50,17 @@ public class FileProcessorUploadBatchTests
         options.UploadRetryDelayMs = 1;
 
         Directory.CreateDirectory(Path.Combine(basePath, options.UploadableFolder));
-        Directory.CreateDirectory(Path.Combine(basePath, options.FailedFolder));
         Directory.CreateDirectory(Path.Combine(basePath, options.UploadFailedFolder));
 
-        var compressionLogger = new FileLogger(Path.Combine(basePath, "compression.log"), enabled: false);
-        var uploadLogger = new FileLogger(Path.Combine(basePath, "upload.log"), enabled: false);
-        var metricsLogger = new FileLogger(Path.Combine(basePath, "metrics.log"), enabled: false);
-        var algoLogger = new FileLogger(Path.Combine(basePath, "compression_algo.log"), enabled: false);
-
         var status = new StatusUpdateNotifier();
-        var metrics = new SystemMetricsCollector(NullLogger<SystemMetricsCollector>.Instance);
 
         return new FileProcessorService(
             options,
             compressionService: null!,
             uploadService,
             NullLogger<FileProcessorService>.Instance,
-            metricsLogger,
-            compressionLogger,
-            uploadLogger,
-            algoLogger,
             status,
-            queue,
-            metrics);
+            queue);
     }
 
     [Fact]

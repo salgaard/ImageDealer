@@ -24,15 +24,20 @@ public class CompressionAndUploadRetryBackgroundServiceTests
         return new UploadStagingRetryBackgroundService(options, controller, logger);
     }
 
+    private static UploadRetryBackgroundService CreateUploadRetryService(ImageDealerConfiguration options)
+    {
+        var controller = new ProcessingControllerService();
+        var logger = NullLogger<UploadRetryBackgroundService>.Instance;
+        return new UploadRetryBackgroundService(options, controller, logger);
+    }
+
     [Fact]
     public async Task CompressionRetry_HappyPath_MovesFilesAndUpdatesMetadata()
     {
         var basePath = ImageDealerTestConfig.CreateTempBasePath();
         var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
 
-        var failedPath = Path.Combine(basePath, string.IsNullOrWhiteSpace(options.CompressionFailedFolder)
-            ? options.FailedFolder
-            : options.CompressionFailedFolder);
+        var failedPath = Path.Combine(basePath, options.CompressionFailedFolder);
         var incomingPath = Path.Combine(basePath, options.IncomingFolder);
 
         Directory.CreateDirectory(failedPath);
@@ -61,9 +66,10 @@ public class CompressionAndUploadRetryBackgroundServiceTests
 
         Assert.True(File.Exists(Path.Combine(basePath, options.CompressionRetryMetadataFileName)));
         var json = await File.ReadAllTextAsync(Path.Combine(basePath, options.CompressionRetryMetadataFileName));
-        var attempts = JsonSerializer.Deserialize<Dictionary<string, int>>(json) ?? new();
-        Assert.True(attempts.TryGetValue("a.jpg", out var aCount));
-        Assert.True(aCount >= 1);
+        var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        var parsed = JsonSerializer.Deserialize<Dictionary<string, RetryEntry>>(json, jsonOptions) ?? new();
+        Assert.True(parsed.TryGetValue("a.jpg", out var aEntry));
+        Assert.True(aEntry.Attempts >= 1);
     }
 
     [Fact]
@@ -72,9 +78,7 @@ public class CompressionAndUploadRetryBackgroundServiceTests
         var basePath = ImageDealerTestConfig.CreateTempBasePath();
         var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
 
-        var failedPath = Path.Combine(basePath, string.IsNullOrWhiteSpace(options.CompressionFailedFolder)
-            ? options.FailedFolder
-            : options.CompressionFailedFolder);
+        var failedPath = Path.Combine(basePath, options.CompressionFailedFolder);
         var incomingPath = Path.Combine(basePath, options.IncomingFolder);
 
         Directory.CreateDirectory(failedPath);
@@ -84,8 +88,12 @@ public class CompressionAndUploadRetryBackgroundServiceTests
         await File.WriteAllTextAsync(img, "x");
 
         var metadataPath = Path.Combine(basePath, options.CompressionRetryMetadataFileName);
-        var existing = new Dictionary<string, int> { ["max.jpg"] = 3 };
-        await File.WriteAllTextAsync(metadataPath, JsonSerializer.Serialize(existing));
+        var existing = new Dictionary<string, RetryEntry>
+        {
+            ["max.jpg"] = new RetryEntry(3, DateTime.UtcNow)
+        };
+        var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        await File.WriteAllTextAsync(metadataPath, JsonSerializer.Serialize(existing, jsonOptions));
 
         var service = CreateCompressionService(options);
 
@@ -101,6 +109,83 @@ public class CompressionAndUploadRetryBackgroundServiceTests
 
         Assert.True(File.Exists(img));
         Assert.False(File.Exists(Path.Combine(incomingPath, "max.jpg")));
+    }
+
+    [Fact]
+    public async Task CompressionRetry_WhenCooldownExpired_ResetsAttemptsAndRetries()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+
+        var failedPath = Path.Combine(basePath, options.CompressionFailedFolder);
+        var incomingPath = Path.Combine(basePath, options.IncomingFolder);
+
+        Directory.CreateDirectory(failedPath);
+        Directory.CreateDirectory(incomingPath);
+
+        var img = Path.Combine(failedPath, "cooldown.jpg");
+        await File.WriteAllTextAsync(img, "x");
+
+        var metadataPath = Path.Combine(basePath, options.CompressionRetryMetadataFileName);
+        var oldTime = DateTime.UtcNow.AddSeconds(-options.CompressionRetryCooldownSeconds - 1);
+        var existing = new Dictionary<string, RetryEntry>
+        {
+            ["cooldown.jpg"] = new RetryEntry(3, oldTime)
+        };
+        var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        await File.WriteAllTextAsync(metadataPath, JsonSerializer.Serialize(existing, jsonOptions));
+
+        var service = CreateCompressionService(options);
+
+        var loadMethod = typeof(CompressionRetryBackgroundService)
+            .GetMethod("LoadMetadataAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(loadMethod);
+        await (Task)loadMethod.Invoke(service, new object[] { CancellationToken.None })!;
+
+        var retryMethod = typeof(CompressionRetryBackgroundService)
+            .GetMethod("RetryFailedCompressionFilesOnceAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(retryMethod);
+        await (Task)retryMethod.Invoke(service, new object[] { CancellationToken.None })!;
+
+        Assert.False(File.Exists(img));
+        Assert.True(File.Exists(Path.Combine(incomingPath, "cooldown.jpg")));
+    }
+
+    [Fact]
+    public async Task CompressionRetry_LoadsLegacyMetadataFormat()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+
+        var failedPath = Path.Combine(basePath, options.CompressionFailedFolder);
+        var incomingPath = Path.Combine(basePath, options.IncomingFolder);
+
+        Directory.CreateDirectory(failedPath);
+        Directory.CreateDirectory(incomingPath);
+
+        var img = Path.Combine(failedPath, "legacy.jpg");
+        await File.WriteAllTextAsync(img, "x");
+
+        var metadataPath = Path.Combine(basePath, options.CompressionRetryMetadataFileName);
+        await File.WriteAllTextAsync(metadataPath, """{"legacy.jpg": 1}""");
+
+        var service = CreateCompressionService(options);
+
+        var loadMethod = typeof(CompressionRetryBackgroundService)
+            .GetMethod("LoadMetadataAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(loadMethod);
+        await (Task)loadMethod.Invoke(service, new object[] { CancellationToken.None })!;
+
+        var retryMethod = typeof(CompressionRetryBackgroundService)
+            .GetMethod("RetryFailedCompressionFilesOnceAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(retryMethod);
+        await (Task)retryMethod.Invoke(service, new object[] { CancellationToken.None })!;
+
+        Assert.False(File.Exists(img));
+        Assert.True(File.Exists(Path.Combine(incomingPath, "legacy.jpg")));
+        var json = await File.ReadAllTextAsync(metadataPath);
+        Assert.Contains("attempts", json);
+        Assert.Contains("lastRetryUtc", json);
     }
 
     [Fact]
@@ -206,6 +291,172 @@ public class CompressionAndUploadRetryBackgroundServiceTests
 
         Assert.True(File.Exists(img1));
         Assert.False(Directory.Exists(uploadablePath));
+    }
+
+    [Fact]
+    public async Task UploadRetry_HappyPath_MovesFilesAndUpdatesMetadata()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+
+        var failedPath = Path.Combine(basePath, options.UploadFailedFolder);
+        var uploadablePath = Path.Combine(basePath, options.UploadableFolder);
+
+        Directory.CreateDirectory(failedPath);
+        Directory.CreateDirectory(uploadablePath);
+
+        var img1 = Path.Combine(failedPath, "a.jpg");
+        var img2 = Path.Combine(failedPath, "b.png");
+        var txt = Path.Combine(failedPath, "note.txt");
+
+        await File.WriteAllTextAsync(img1, "x");
+        await File.WriteAllTextAsync(img2, "x");
+        await File.WriteAllTextAsync(txt, "x");
+
+        var service = CreateUploadRetryService(options);
+
+        var method = typeof(UploadRetryBackgroundService)
+            .GetMethod("RetryFailedUploadFilesOnceAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(method);
+
+        await (Task)method.Invoke(service, new object[] { CancellationToken.None })!;
+
+        Assert.False(File.Exists(img1));
+        Assert.False(File.Exists(img2));
+        Assert.True(File.Exists(Path.Combine(uploadablePath, "a.jpg")));
+        Assert.True(File.Exists(Path.Combine(uploadablePath, "b.png")));
+
+        Assert.True(File.Exists(Path.Combine(basePath, options.UploadRetryMetadataFileName)));
+        var json = await File.ReadAllTextAsync(Path.Combine(basePath, options.UploadRetryMetadataFileName));
+        var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        var parsed = JsonSerializer.Deserialize<Dictionary<string, RetryEntry>>(json, jsonOptions) ?? new();
+        Assert.True(parsed.TryGetValue("a.jpg", out var aEntry));
+        Assert.True(aEntry.Attempts >= 1);
+    }
+
+    [Fact]
+    public async Task UploadRetry_RespectsMaxRetryAttemptsPerFile()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+
+        var failedPath = Path.Combine(basePath, options.UploadFailedFolder);
+        var uploadablePath = Path.Combine(basePath, options.UploadableFolder);
+
+        Directory.CreateDirectory(failedPath);
+        Directory.CreateDirectory(uploadablePath);
+
+        var img = Path.Combine(failedPath, "max.jpg");
+        await File.WriteAllTextAsync(img, "x");
+
+        var metadataPath = Path.Combine(basePath, options.UploadRetryMetadataFileName);
+        var existing = new Dictionary<string, RetryEntry>
+        {
+            ["max.jpg"] = new RetryEntry(3, DateTime.UtcNow)
+        };
+        var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        await File.WriteAllTextAsync(metadataPath, JsonSerializer.Serialize(existing, jsonOptions));
+
+        var service = CreateUploadRetryService(options);
+
+        var loadMethod = typeof(UploadRetryBackgroundService)
+            .GetMethod("LoadMetadataAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(loadMethod);
+        await (Task)loadMethod.Invoke(service, new object[] { CancellationToken.None })!;
+
+        var retryMethod = typeof(UploadRetryBackgroundService)
+            .GetMethod("RetryFailedUploadFilesOnceAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(retryMethod);
+        await (Task)retryMethod.Invoke(service, new object[] { CancellationToken.None })!;
+
+        Assert.True(File.Exists(img));
+        Assert.False(File.Exists(Path.Combine(uploadablePath, "max.jpg")));
+    }
+
+    [Fact]
+    public async Task UploadRetry_WhenCooldownExpired_ResetsAttemptsAndRetries()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+
+        var failedPath = Path.Combine(basePath, options.UploadFailedFolder);
+        var uploadablePath = Path.Combine(basePath, options.UploadableFolder);
+
+        Directory.CreateDirectory(failedPath);
+        Directory.CreateDirectory(uploadablePath);
+
+        var img = Path.Combine(failedPath, "cooldown.jpg");
+        await File.WriteAllTextAsync(img, "x");
+
+        var metadataPath = Path.Combine(basePath, options.UploadRetryMetadataFileName);
+        var oldTime = DateTime.UtcNow.AddSeconds(-options.UploadRetryCooldownSeconds - 1);
+        var existing = new Dictionary<string, RetryEntry>
+        {
+            ["cooldown.jpg"] = new RetryEntry(3, oldTime)
+        };
+        var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        await File.WriteAllTextAsync(metadataPath, JsonSerializer.Serialize(existing, jsonOptions));
+
+        var service = CreateUploadRetryService(options);
+
+        var loadMethod = typeof(UploadRetryBackgroundService)
+            .GetMethod("LoadMetadataAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(loadMethod);
+        await (Task)loadMethod.Invoke(service, new object[] { CancellationToken.None })!;
+
+        var retryMethod = typeof(UploadRetryBackgroundService)
+            .GetMethod("RetryFailedUploadFilesOnceAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(retryMethod);
+        await (Task)retryMethod.Invoke(service, new object[] { CancellationToken.None })!;
+
+        Assert.False(File.Exists(img));
+        Assert.True(File.Exists(Path.Combine(uploadablePath, "cooldown.jpg")));
+    }
+
+    [Fact]
+    public async Task UploadRetry_WhenStagingFolderEmpty_SkipsScan()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+        options.UploadStagingFailedFolder = string.Empty;
+
+        var failedPath = Path.Combine(basePath, options.UploadFailedFolder);
+        var uploadablePath = Path.Combine(basePath, options.UploadableFolder);
+
+        Directory.CreateDirectory(failedPath);
+        Directory.CreateDirectory(uploadablePath);
+
+        var img = Path.Combine(failedPath, "skip.jpg");
+        await File.WriteAllTextAsync(img, "x");
+
+        var service = CreateUploadRetryService(options);
+
+        var method = typeof(UploadRetryBackgroundService)
+            .GetMethod("RetryFailedUploadFilesOnceAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(method);
+
+        await (Task)method.Invoke(service, new object[] { CancellationToken.None })!;
+
+        Assert.True(File.Exists(img));
+        Assert.False(File.Exists(Path.Combine(uploadablePath, "skip.jpg")));
+    }
+
+    [Fact]
+    public async Task UploadRetry_NoDirectories_DoesNothingAndDoesNotThrow()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+
+        var service = CreateUploadRetryService(options);
+
+        var method = typeof(UploadRetryBackgroundService)
+            .GetMethod("RetryFailedUploadFilesOnceAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(method);
+
+        await (Task)method.Invoke(service, new object[] { CancellationToken.None })!;
+
+        var metadataPath = Path.Combine(basePath, options.UploadRetryMetadataFileName);
+        Assert.False(File.Exists(metadataPath));
     }
 }
 

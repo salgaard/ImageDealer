@@ -11,23 +11,29 @@ using Microsoft.Extensions.Logging;
 
 namespace ImageDealer.Services.BackgroundServices;
 
+/// <summary>
+/// Periodically moves files from the compression-failed folder back to incoming
+/// for another compression attempt, with per-file attempt limits and persisted metadata.
+/// </summary>
 public sealed class CompressionRetryBackgroundService : BackgroundService
 {
     private const int MaxRetryAttemptsPerFile = 3;
+    private const int MaxFilesPerScan = 50;
     private static readonly TimeSpan ScanInterval = TimeSpan.FromSeconds(10);
 
     private readonly ImageDealerConfiguration _options;
-    private readonly ProcessingControllerService _processingController;
+    private readonly IProcessingController _processingController;
     private readonly ILogger<CompressionRetryBackgroundService> _logger;
 
     private readonly string _metadataPath;
     private readonly object _lock = new();
-    private Dictionary<string, int> _attempts = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, RetryEntry> _attempts = new(StringComparer.OrdinalIgnoreCase);
     private int _consecutiveFailures;
 
+    /// <summary>Creates the retry service with configuration and dependencies.</summary>
     public CompressionRetryBackgroundService(
         ImageDealerConfiguration options,
-        ProcessingControllerService processingController,
+        IProcessingController processingController,
         ILogger<CompressionRetryBackgroundService> logger)
     {
         _options = options;
@@ -40,6 +46,9 @@ public sealed class CompressionRetryBackgroundService : BackgroundService
                 : _options.CompressionRetryMetadataFileName);
     }
 
+    /// <summary>
+    /// Runs the main loop: periodically scans compression-failed and moves eligible files back to incoming when auto is enabled.
+    /// </summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation("CompressionRetryBackgroundService starting");
@@ -91,13 +100,17 @@ public sealed class CompressionRetryBackgroundService : BackgroundService
         _logger.LogInformation("CompressionRetryBackgroundService stopping");
     }
 
-        public int GetConsecutiveFailures() => _consecutiveFailures;
+    /// <summary>
+    /// Returns the number of consecutive failures in the retry loop; used for status reporting.
+    /// </summary>
+    public int GetConsecutiveFailures() => _consecutiveFailures;
 
+    /// <summary>
+    /// Scans the compression-failed folder and moves files back to incoming for retry, respecting per-file attempt limits.
+    /// </summary>
     private async Task RetryFailedCompressionFilesOnceAsync(CancellationToken ct)
     {
-        var compressionFailedFolder = string.IsNullOrWhiteSpace(_options.CompressionFailedFolder)
-            ? _options.FailedFolder
-            : _options.CompressionFailedFolder;
+        var compressionFailedFolder = _options.CompressionFailedFolder;
 
         if (string.IsNullOrWhiteSpace(compressionFailedFolder))
             return;
@@ -108,13 +121,13 @@ public sealed class CompressionRetryBackgroundService : BackgroundService
         if (!Directory.Exists(failedPath) || !Directory.Exists(incomingPath))
             return;
 
-        string[] imageExtensions = { ".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif" };
+        var imageExtensions = ImageDealerConstants.SupportedImageExtensions;
 
         var files = new DirectoryInfo(failedPath)
             .GetFiles()
             .Where(f => imageExtensions.Contains(f.Extension.ToLowerInvariant()))
             .OrderBy(f => f.CreationTimeUtc)
-            .Take(50) // bound work per scan
+            .Take(MaxFilesPerScan)
             .ToList();
 
         if (files.Count == 0)
@@ -122,18 +135,33 @@ public sealed class CompressionRetryBackgroundService : BackgroundService
 
         int moved = 0;
 
+        var cooldownSeconds = _options.CompressionRetryCooldownSeconds > 0
+            ? _options.CompressionRetryCooldownSeconds
+            : 3600;
+        var cooldown = TimeSpan.FromSeconds(cooldownSeconds);
+        var now = DateTime.UtcNow;
+
         foreach (var file in files)
         {
             ct.ThrowIfCancellationRequested();
 
-            int attempts;
+            RetryEntry? entry = null;
             lock (_lock)
             {
-                _attempts.TryGetValue(file.Name, out attempts);
+                if (_attempts.TryGetValue(file.Name, out var e))
+                    entry = e;
             }
 
+            var attempts = entry?.Attempts ?? 0;
+            var lastRetryUtc = entry?.LastRetryUtc ?? DateTime.MinValue;
+
             if (attempts >= MaxRetryAttemptsPerFile)
-                continue;
+            {
+                if (now - lastRetryUtc < cooldown)
+                    continue;
+                attempts = 0;
+                lastRetryUtc = DateTime.MinValue;
+            }
 
             var destinationPath = Path.Combine(incomingPath, file.Name);
 
@@ -143,7 +171,7 @@ public sealed class CompressionRetryBackgroundService : BackgroundService
 
                 lock (_lock)
                 {
-                    _attempts[file.Name] = attempts + 1;
+                    _attempts[file.Name] = new RetryEntry(attempts + 1, now);
                 }
 
                 moved++;
@@ -173,12 +201,37 @@ public sealed class CompressionRetryBackgroundService : BackgroundService
                 return;
 
             var json = await File.ReadAllTextAsync(_metadataPath, ct);
-            var dict = JsonSerializer.Deserialize<Dictionary<string, int>>(json);
-            if (dict is { Count: > 0 })
+            var raw = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json);
+            if (raw is not { Count: > 0 })
+                return;
+
+            var parsed = new Dictionary<string, RetryEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var kvp in raw)
+            {
+                var el = kvp.Value;
+                if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var legacyAttempts))
+                {
+                    parsed[kvp.Key] = new RetryEntry(legacyAttempts, DateTime.MinValue);
+                }
+                else if (el.ValueKind == JsonValueKind.Object)
+                {
+                    var attempts = el.TryGetProperty("attempts", out var a) ? a.GetInt32() : 0;
+                    var utc = DateTime.MinValue;
+                    if (el.TryGetProperty("lastRetryUtc", out var u))
+                    {
+                        var s = u.GetString();
+                        if (!string.IsNullOrEmpty(s) && DateTime.TryParse(s, null, System.Globalization.DateTimeStyles.RoundtripKind, out var dt))
+                            utc = dt;
+                    }
+                    parsed[kvp.Key] = new RetryEntry(attempts, utc);
+                }
+            }
+
+            if (parsed.Count > 0)
             {
                 lock (_lock)
                 {
-                    _attempts = new Dictionary<string, int>(dict, StringComparer.OrdinalIgnoreCase);
+                    _attempts = parsed;
                 }
             }
         }
@@ -188,17 +241,25 @@ public sealed class CompressionRetryBackgroundService : BackgroundService
         }
     }
 
+    /// <summary>
+    /// Persists per-file retry attempt counts and timestamps to the JSON file.
+    /// </summary>
     private async Task SaveMetadataAsync(CancellationToken ct)
     {
-        Dictionary<string, int> snapshot;
+        Dictionary<string, RetryEntry> snapshot;
         lock (_lock)
         {
-            snapshot = new Dictionary<string, int>(_attempts, StringComparer.OrdinalIgnoreCase);
+            snapshot = new Dictionary<string, RetryEntry>(_attempts, StringComparer.OrdinalIgnoreCase);
         }
 
         try
         {
-            var json = JsonSerializer.Serialize(snapshot);
+            var options = new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                WriteIndented = false
+            };
+            var json = JsonSerializer.Serialize(snapshot, options);
             await File.WriteAllTextAsync(_metadataPath, json, ct);
         }
         catch (Exception ex)

@@ -1,10 +1,26 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
+using System;
 
 namespace ImageDealer.Services
 {
-    public class StatusUpdateNotifier
+    /// <summary>
+    /// Abstraction for requesting status refreshes to connected UI clients.
+    /// </summary>
+    public interface IStatusUpdateNotifier
+    {
+        /// <summary>Raised when a status refresh is requested for connected UI clients.</summary>
+        event EventHandler<StatusUpdateEventArgs>? StatusUpdateRequested;
+
+        /// <summary>True if at least one subscriber is listening for status updates.</summary>
+        bool HasSubscribers { get; }
+        void RequestStatusUpdate();
+        void RequestStatusUpdateIfNeeded();
+    }
+
+    /// <summary>
+    /// Lightweight event source used by the pipeline to request status refreshes
+    /// for connected UI clients, with optional throttling.
+    /// </summary>
+    public class StatusUpdateNotifier : IStatusUpdateNotifier
     {
         private readonly object _lock = new();
         private EventHandler<StatusUpdateEventArgs>? _statusUpdateRequested;
@@ -28,6 +44,9 @@ namespace ImageDealer.Services
             }
         }
 
+        /// <summary>
+        /// Requests a status update only if at least 1 second has passed since the last request (throttling).
+        /// </summary>
         public void RequestStatusUpdateIfNeeded()
         {
             var now = DateTime.UtcNow;
@@ -39,6 +58,9 @@ namespace ImageDealer.Services
             }
         }
 
+        /// <summary>
+        /// Immediately raises the StatusUpdateRequested event to notify all subscribers.
+        /// </summary>
         public void RequestStatusUpdate()
         {
             EventHandler<StatusUpdateEventArgs>? handler;
@@ -49,6 +71,7 @@ namespace ImageDealer.Services
             handler?.Invoke(this, new StatusUpdateEventArgs());
         }
 
+        /// <summary>True if at least one subscriber is listening for status updates.</summary>
         public bool HasSubscribers
         {
             get
@@ -61,8 +84,10 @@ namespace ImageDealer.Services
         }
     }
 
+    /// <summary>
+    /// EventArgs for status update requests; reserved for future payload (e.g. update type).
+    /// </summary>
     public class StatusUpdateEventArgs : EventArgs
     {
-        // Can add data here if needed, like update type, etc.
     }
 }
