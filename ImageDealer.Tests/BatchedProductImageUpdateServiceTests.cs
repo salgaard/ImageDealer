@@ -37,15 +37,18 @@ public class BatchedProductImageUpdateServiceTests
     [Fact]
     public async Task FlushBatch_Success_RemovesKeysAndResetsAttemptsAndDeadLetters()
     {
-        var (service, updateService, _, basePath, options) = CreateService();
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var optionsOverride = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+        optionsOverride.ProductUpdateFlushIntervalMs = 10;
+        var (service, updateService, _, _, options) = CreateService(optionsOverride);
         var keys = new List<string> { "k1", "k2" };
 
-        var pendingPath = Path.Combine(basePath, options.PendingProductUpdatesFileName);
-        var failedPath = Path.Combine(basePath, options.FailedProductUpdatesFileName);
-        var attemptsPath = Path.Combine(basePath, options.ProductUpdateAttemptsFileName);
-        var deadLetterPath = Path.Combine(basePath, options.DeadLetterProductUpdatesFileName);
+        var pendingPath = Path.Combine(options.BasePath, options.PendingProductUpdatesFileName);
+        var failedPath = Path.Combine(options.BasePath, options.FailedProductUpdatesFileName);
+        var attemptsPath = Path.Combine(options.BasePath, options.ProductUpdateAttemptsFileName);
+        var deadLetterPath = Path.Combine(options.BasePath, options.DeadLetterProductUpdatesFileName);
 
-        Directory.CreateDirectory(basePath);
+        Directory.CreateDirectory(options.BasePath);
         await File.WriteAllTextAsync(pendingPath, JsonSerializer.Serialize(keys));
         await File.WriteAllTextAsync(failedPath, JsonSerializer.Serialize(keys));
         await File.WriteAllTextAsync(attemptsPath, JsonSerializer.Serialize(new Dictionary<string, int>
@@ -58,9 +61,14 @@ public class BatchedProductImageUpdateServiceTests
         await service.EnqueueAsync("k1");
         await service.EnqueueAsync("k2");
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         _ = service.StartAsync(cts.Token);
-        await Task.Delay(200, cts.Token);
+
+        for (int i = 0; i < 50; i++)
+        {
+            await Task.Delay(50, cts.Token);
+            if (!File.Exists(pendingPath)) break;
+        }
 
         cts.Cancel();
         try { await service.StopAsync(CancellationToken.None); }
