@@ -1,8 +1,12 @@
-﻿using Shared.Serialization;
+using Shared.Serialization;
 using System.Text.Json;
 
 namespace Shared.Contracts.NamedPipe;
 
+/// <summary>
+/// Factory for constructing strongly typed <see cref="PipeMessage"/> frames
+/// (request/response/push) used between the service and UI over named pipes.
+/// </summary>
 public static class PipeProtocol
 {
     public static PipeMessage Request(string command) => new()

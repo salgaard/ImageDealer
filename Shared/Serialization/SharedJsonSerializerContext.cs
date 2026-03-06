@@ -1,4 +1,4 @@
-﻿using Shared.Contracts.NamedPipe;
+using Shared.Contracts.NamedPipe;
 using Shared.Contracts.Requests;
 using Shared.Contracts.Responses;
 using System;
@@ -8,6 +8,10 @@ using System.Text.Json.Serialization;
 
 namespace Shared.Serialization
 {
+    /// <summary>
+    /// Central System.Text.Json source‑generated context for all shared contracts
+    /// used by the ImageDealer service and UI over HTTP and named pipes.
+    /// </summary>
     [JsonSerializable(typeof(PipeMessage))]
     [JsonSerializable(typeof(UpdateProductImagesRequest))]
     [JsonSerializable(typeof(UpdateProductImagesResponse))]

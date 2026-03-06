@@ -4,6 +4,10 @@ using System.Text;
 
 namespace Shared.Contracts.Responses
 {
+    /// <summary>
+    /// Snapshot of the ImageDealer service state that is sent to the UI,
+    /// including pipeline folder contents, network health and retry counters.
+    /// </summary>
     public class StatusResponse
     {
         public string Status { get; set; } = "Unknown";
@@ -22,17 +26,22 @@ namespace Shared.Contracts.Responses
         public int UploadStagingRetryConsecutiveFailures { get; set; }
     }
 
+    /// <summary>
+    /// Grouped view of all logical image folders exposed to the UI.
+    /// </summary>
     public class FolderGroup
     {
         public FolderFiles Incoming { get; set; } = new();
-        public FolderFiles Processing { get; set; } = new();
+        public FolderFiles Compressing { get; set; } = new();
         public FolderFiles Uploadable { get; set; } = new();
-        public FolderFiles Failed { get; set; } = new();
         public FolderFiles CompressionFailed { get; set; } = new();
         public FolderFiles UploadFailed { get; set; } = new();
         public FolderFiles UploadStagingFailed { get; set; } = new();
     }
 
+    /// <summary>
+    /// Simple container for the file names present in a single folder.
+    /// </summary>
     public class FolderFiles
     {
         public string[] Files { get; set; } = Array.Empty<string>();

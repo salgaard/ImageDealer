@@ -1,5 +1,9 @@
-﻿namespace Shared.Contracts.NamedPipe;
+namespace Shared.Contracts.NamedPipe;
 
+/// <summary>
+/// Single frame in the named pipe protocol, carrying a type, optional
+/// correlation id and JSON payload string.
+/// </summary>
 public sealed record PipeMessage
 {
     public string? Id { get; init; }
