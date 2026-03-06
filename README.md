@@ -36,12 +36,13 @@ Users of the PI platform can currently view production and quality data but lack
 
 ## Solution Structure
 
-The solution (`ImageDealer.slnx`) contains three projects:
+The solution (`ImageDealer.slnx`) contains four projects:
 
 | Project | Type | Target | Description |
 |---------|------|--------|-------------|
 | **ImageDealer** | .NET Worker Service | `net10.0` | Core service: image compression, S3 upload, product updates, Keycloak auth |
 | **ImageDealerUI** | WPF Application | `net10.0-windows` | Status monitoring and control UI communicating via named pipes |
+| **ImageDealer.DevTools** | Class Library | `net10.0` | Benchmarks, performance logging, system metrics, auto-feed for testing |
 | **Shared** | Class Library (NuGet) | `net10.0` | Shared contracts, serialization contexts, and pipe protocol types |
 
 The **Shared** library is published as a NuGet package (`ImageDealer-Shared-Library`) via a GitHub Actions workflow.
@@ -66,8 +67,8 @@ The **Shared** library is published as a NuGet package (`ImageDealer-Shared-Libr
 | Authentication | Keycloak (OpenID Connect) | JWT-based auth with automatic token refresh |
 | Cloud Storage | Amazon S3 | Scalable storage with presigned URLs for secure uploads |
 | Product Updates | ImageDealer API (`/api/Products/`) | Batch updating product records with S3 image URLs |
-| System Metrics | PerformanceCounter + GC | CPU, memory, GC, and thread monitoring |
-| Performance Logging | Custom FileLogger | Async queue-based, date-rotated log files for compression/upload/metrics |
+| System Metrics | PerformanceCounter + GC (DevTools) | CPU, memory, GC, and thread monitoring when running benchmarks |
+| Performance Logging | Custom FileLogger (DevTools) | Async queue-based log files for compression/upload/algorithm benchmarks |
 | Shared Library | NuGet (GitHub Actions) | Shared contracts and serialization between service and UI |
 
 ### Directory Structure (Production)
@@ -98,8 +99,8 @@ C:\TriVision\ImageDealer\
 | `UploadRetryBackgroundService` | Retries S3 upload failures from `upload_failed/` by moving them back to `uploadable/` with per-file attempt limits and cooldown |
 | `DeadLetterRetryBackgroundService` | Moves dead-letter product update keys back for retry after cooldown expires |
 | `KeycloakTokenRefreshService` | Refreshes auth token at ~80% of lifetime |
-| `SystemMetricsBackgroundService` | Periodically collects CPU, RAM, GC, and thread metrics |
 | `NamedPipeServer` | IPC server for UI communication (status, start/stop auto) |
+| `TestImageFeederBackgroundService` | *(DevTools, when enabled)* Copies test images into `incoming/` at a configured interval for pipeline testing |
 
 ---
 
@@ -198,19 +199,22 @@ Wait until all containers are healthy before proceeding.
 
 Open `ImageDealer.slnx` in Visual Studio and build (`Ctrl+Shift+B`).
 
-### 6. Enable testing mode
+### 6. Enable auto-feed for pipeline testing (optional)
 
-In `appsettings.Development.json`, ensure testing is enabled:
+To test the full pipeline without a real inspection program, enable auto-feed in `appsettings.Development.json`:
 
 ```json
-"Testing": {
-  "Enabled": true
+"DevTools": {
+  "AutoFeed": { "Enabled": true },
+  "Benchmark": {
+    "TestImagesPath": "C:\\ImageDealerImages\\incoming_saved",
+    "TestIntervalSeconds": 0.5,
+    "BatchSize": 3
+  }
 }
 ```
 
-This copies images from `TestImagesPath` into `incoming/` at a configured interval so you don't need a real inspection program.
-
-Set `"OnlyImageDealer": true` to skip Keycloak and API services (compression-only testing without the PI containers).
+This copies images from `TestImagesPath` into `incoming/` at the configured interval. Alternatively, pass `--dev-auto-feed` when starting the app.
 
 ### 7. Configure startup projects
 
@@ -297,7 +301,7 @@ Configuration is split across environment-specific files:
 | `UploadBatchSize` | Number of files processed per upload batch | `8` |
 | `CompressionBatchDelayMs` | Optional delay between compression batches (milliseconds) | `0` |
 | `NamedPipeName` | Named pipe name for UI IPC | `ImageDealerPipe` |
-| `MetricsSampleIntervalSeconds` | System metrics sampling interval | `10` |
+| `MetricsSampleIntervalSeconds` | System metrics sampling interval (used by DevTools benchmarks) | `10` |
 | `ProductUpdateBatchSize` | S3 keys per product image update batch | `50` |
 | `ProductUpdateFlushIntervalMs` | Max wait before flushing a partial product update batch (milliseconds) | `5000` |
 | `ProductUpdateMaxRetries` | Max retry attempts per batch before persisting to failed JSON | `3` |
@@ -317,17 +321,18 @@ Configuration is split across environment-specific files:
 | `NetworkHealthCheckIntervalSeconds` | Interval between network health checks (seconds) | `30` (preview/production), `10` (development) |
 | `NetworkHealthFailureThreshold` | Number of consecutive failed checks before considering the network offline | `3` (preview/production), `1` (development) |
 | `NetworkHealthRelativeEndpoint` | Relative endpoint used for network health checks | `/health` |
-| `EnablePerformanceLogging` | Enable detailed performance log files | `false` |
 
-#### `Testing`
+#### `DevTools`
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| `Enabled` | Enable test mode (copies test images into incoming) | `false` |
-| `OnlyImageDealer` | Skip Keycloak/API services (compression-only) | `false` |
-| `TestImagesPath` | Source folder for test images | - |
-| `TestIntervalSeconds` | Interval between test image injections | `0.5` |
-| `BatchSize` | Number of test images per injection | `3` |
+| `DevTools:AutoFeed:Enabled` | Enable auto-feed (copies test images into `incoming/` for pipeline testing) | `false` |
+| `DevTools:Benchmark:TestImagesPath` | Source folder for test images (auto-feed and benchmarks) | - |
+| `DevTools:Benchmark:TestIntervalSeconds` | Interval between batches (seconds) | `0.5` |
+| `DevTools:Benchmark:BatchSize` | Number of images per batch | `3` |
+| `DevTools:Benchmark:BenchmarkBatches` | Default number of batches when running `--benchmark-* --batches` | `1` |
+
+For benchmarks and performance logging, run `ImageDealer.exe --benchmark-compress`, `--benchmark-upload`, or `--benchmark-algorithm`. See [ImageDealer.DevTools/README.md](ImageDealer.DevTools/README.md).
 
 #### `Keycloak`
 

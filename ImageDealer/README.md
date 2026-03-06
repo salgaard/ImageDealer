@@ -13,8 +13,9 @@ The ImageDealer service is a .NET 10 Worker Service that:
 - **Uploads** compressed images to Amazon S3 using presigned POST URLs
 - **Updates** product records in the ImageDealer API with the resulting S3 image URLs (batched with persistence)
 - **Authenticates** with Keycloak (OpenID Connect) with automatic token refresh
-- **Monitors** system metrics (CPU, RAM, GC, threads) and optionally writes performance logs
 - **Communicates** with the optional ImageDealerUI via named pipes
+
+For benchmarks, performance logging, and system metrics, use **ImageDealer.DevTools** (e.g. `ImageDealer.exe --benchmark-compress`). For pipeline testing without a real inspection program, enable auto-feed via `DevTools:AutoFeed:Enabled` or `--dev-auto-feed`.
 
 ---
 
@@ -288,7 +289,6 @@ The service reads from `appsettings.json` with environment overrides (`appsettin
 | `UploadBatchSize`                        | Number of files processed per upload batch                                                                                     | `8`                                |
 | `NamedPipeName`                          | Named pipe name for UI IPC                                                                                                     | `ImageDealerPipe`                  |
 | `CompressionBatchDelayMs`                | Optional delay between compression batches (milliseconds)                                                                      | `0`                                |
-| `MetricsSampleIntervalSeconds`           | System metrics sampling interval                                                                                               | `10`                               |
 | `ProductUpdateBatchSize`                 | S3 keys per product image update batch                                                                                         | `50`                               |
 | `ProductUpdateFlushIntervalMs`           | Max wait before flushing a partial product update batch (milliseconds)                                                         | `5000`                             |
 | `ProductUpdateMaxRetries`                | Max retry attempts per batch before persisting to failed JSON                                                                  | `3`                                |
@@ -308,6 +308,19 @@ The service reads from `appsettings.json` with environment overrides (`appsettin
 | `CompressionRetryCooldownSeconds`        | Seconds to wait after max attempts before resetting and retrying a compression-failed file (Development: 10, Production: 3600) | `3600`                             |
 | `UploadRetryCooldownSeconds`             | Seconds to wait after max attempts before resetting and retrying an upload-failed file (Development: 10, Production: 3600)     | `3600`                             |
 | `UnhandledLogFileName`                   | File name for unhandled error log entries                                                                                      | `unhandled.log`                    |
+
+
+### `DevTools` Section
+
+| Setting | Description | Default |
+|---------|-------------|---------|
+| `DevTools:AutoFeed:Enabled` | Enable auto-feed (copies test images into `incoming/` for pipeline testing) | `false` |
+| `DevTools:Benchmark:TestImagesPath` | Source folder for test images | - |
+| `DevTools:Benchmark:TestIntervalSeconds` | Interval between batches (seconds) | `0.5` |
+| `DevTools:Benchmark:BatchSize` | Number of images per batch | `3` |
+| `DevTools:Benchmark:BenchmarkBatches` | Default batches for `--benchmark-* --batches` | `1` |
+
+`ImageDealer:MetricsSampleIntervalSeconds` is used by DevTools when running benchmarks. See [ImageDealer.DevTools/README.md](../ImageDealer.DevTools/README.md) for benchmarks and performance logging.
 
 
 ### `Keycloak` Section
