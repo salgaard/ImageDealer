@@ -84,6 +84,20 @@ DevTools uses the same configuration as the main app. Relevant sections:
 - `BenchmarkBatches`: Default number of batches when `--batches` is not passed. Set to 1 for single-batch (default).
 - `--batches N` overrides `BenchmarkBatches`.
 
+## Auto-Feed Mode (Production Pipeline Testing)
+
+Run the full ImageDealer pipeline with automatic image input for testing without a real inspection program. The feeder continuously copies images from `DevTools:Benchmark:TestImagesPath` into `incoming/` at the configured interval.
+
+**Enable via config** – Set `DevTools:AutoFeed:Enabled: true` in `appsettings.Development.json` (or any environment override).
+
+**Enable via CLI** – Pass `--dev-auto-feed` when starting the app:
+
+```bash
+ImageDealer --dev-auto-feed
+```
+
+Uses `DevTools:Benchmark` (TestImagesPath, BatchSize, TestIntervalSeconds). The real compression and upload pipeline processes the copied images.
+
 ## Output
 
 Logs are written to `{BasePath}/logs/`:

@@ -122,6 +122,7 @@ Use these commands in an Admin PowerShell:
 | `DeadLetterRetryBackgroundService`    | Periodically moves dead-letter product update keys back for retry after `ProductUpdateDeadLetterCooldownSeconds` expires; removes from dead-letter, resets attempts, adds to failed, and enqueues |
 | `KeycloakTokenRefreshService`         | Refreshes Keycloak auth token at ~80% of lifetime                                                                                                                                                 |
 | `NamedPipeServer`                     | IPC for UI clients: `status`, `start-auto`, `stop-auto` commands + push updates                                                                                                                   |
+| `TestImageFeederBackgroundService`   | *(When `DevTools:AutoFeed:Enabled` or `--dev-auto-feed`)* Copies test images from `DevTools:Benchmark:TestImagesPath` into `incoming/` at a configured interval                                                                 |
 
 
 ### Image Directories

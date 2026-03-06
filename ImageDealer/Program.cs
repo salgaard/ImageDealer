@@ -150,6 +150,18 @@ public static partial class Program
         builder.Services.AddHostedService<UploadRetryBackgroundService>();
         builder.Services.AddHostedService<DeadLetterRetryBackgroundService>();
 
+        // Auto-feed test images (loads TestImageFeederBackgroundService from DevTools when enabled)
+        var autoFeedEnabled = args.Contains("--dev-auto-feed", StringComparer.OrdinalIgnoreCase)
+            || builder.Configuration.GetValue<bool>("DevTools:AutoFeed:Enabled");
+        if (autoFeedEnabled)
+        {
+            var devToolsPath = Path.Combine(AppContext.BaseDirectory, "ImageDealer.DevTools.dll");
+            var devToolsAsm = Assembly.LoadFrom(devToolsPath);
+            var feederType = devToolsAsm.GetType("ImageDealer.DevTools.TestImageFeederBackgroundService")
+                ?? throw new InvalidOperationException("TestImageFeederBackgroundService not found in ImageDealer.DevTools");
+            builder.Services.AddSingleton(typeof(Microsoft.Extensions.Hosting.IHostedService), feederType);
+        }
+
         // Build and run
         var host = builder.Build();
         HostServices = host.Services;
