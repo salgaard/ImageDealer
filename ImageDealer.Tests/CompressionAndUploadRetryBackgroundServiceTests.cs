@@ -238,7 +238,7 @@ public class CompressionAndUploadRetryBackgroundServiceTests
     }
 
     [Fact]
-    public async Task UploadStagingRetry_FallsBackToUploadFailedFolderWhenStagingNotSet()
+    public async Task UploadStagingRetry_WhenStagingNotSet_Skips()
     {
         var basePath = ImageDealerTestConfig.CreateTempBasePath();
         var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
@@ -262,8 +262,9 @@ public class CompressionAndUploadRetryBackgroundServiceTests
 
         await (Task)method.Invoke(service, new object[] { CancellationToken.None })!;
 
-        Assert.False(File.Exists(img1));
-        Assert.True(File.Exists(Path.Combine(uploadablePath, "from-upload-failed.jpg")));
+        // When UploadStagingFailedFolder is empty, this service skips; UploadRetryBackgroundService handles upload-failed
+        Assert.True(File.Exists(img1));
+        Assert.False(File.Exists(Path.Combine(uploadablePath, "from-upload-failed.jpg")));
     }
 
     [Fact]
@@ -414,7 +415,7 @@ public class CompressionAndUploadRetryBackgroundServiceTests
     }
 
     [Fact]
-    public async Task UploadRetry_WhenStagingFolderEmpty_SkipsScan()
+    public async Task UploadRetry_WhenStagingFolderEmpty_StillProcessesUploadFailed()
     {
         var basePath = ImageDealerTestConfig.CreateTempBasePath();
         var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
@@ -426,7 +427,7 @@ public class CompressionAndUploadRetryBackgroundServiceTests
         Directory.CreateDirectory(failedPath);
         Directory.CreateDirectory(uploadablePath);
 
-        var img = Path.Combine(failedPath, "skip.jpg");
+        var img = Path.Combine(failedPath, "retry.jpg");
         await File.WriteAllTextAsync(img, "x");
 
         var service = CreateUploadRetryService(options);
@@ -437,8 +438,9 @@ public class CompressionAndUploadRetryBackgroundServiceTests
 
         await (Task)method.Invoke(service, new object[] { CancellationToken.None })!;
 
-        Assert.True(File.Exists(img));
-        Assert.False(File.Exists(Path.Combine(uploadablePath, "skip.jpg")));
+        // When staging is empty, UploadRetry handles both staging and S3 failures from upload-failed
+        Assert.False(File.Exists(img));
+        Assert.True(File.Exists(Path.Combine(uploadablePath, "retry.jpg")));
     }
 
     [Fact]

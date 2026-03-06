@@ -22,13 +22,13 @@ public class GlobalExceptionLoggingTests
     }
 
     [Fact]
-    public void LogUnobserved_WritesExpectedLine()
+    public async Task LogUnobserved_WritesExpectedLine()
     {
         var basePath = Path.Combine(Path.GetTempPath(), "ImageDealerUnobservedTests", Guid.NewGuid().ToString("N"));
         var logPath = Path.Combine(basePath, "unobserved.log");
 
         var task = Task.Run(() => throw new InvalidOperationException("unobserved"));
-        try { task.Wait(); } catch { }
+        try { await task; } catch { }
 
         var aggregate = task.Exception ?? new AggregateException(new InvalidOperationException("unobserved"));
         var args = new UnobservedTaskExceptionEventArgs(aggregate);
@@ -36,7 +36,7 @@ public class GlobalExceptionLoggingTests
         GlobalExceptionLogging.LogUnobserved(logPath, args);
 
         Assert.True(File.Exists(logPath));
-        var lines = File.ReadAllLines(logPath);
+        var lines = await File.ReadAllLinesAsync(logPath);
         Assert.Contains(lines, l => l.Contains("[UNOBSERVED]") && l.Contains("unobserved"));
     }
 }
