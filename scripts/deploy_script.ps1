@@ -64,8 +64,13 @@ if (Test-FolderPermission -Path $InstallDir -Identity "SYSTEM") {
 
 # Step 2: Register / Update Service
 Write-Host "`n--- Step 2: Registering Windows Service ---" -ForegroundColor Cyan
-if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
-    Write-Host "Existing service found — updating..." -ForegroundColor Yellow
+$existingService = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+if ($existingService) {
+    if ($existingService.Status -eq "Running") {
+        Write-Host "Stopping service so binPath update can take effect..." -ForegroundColor Yellow
+        Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host "Existing service found — updating binPath..." -ForegroundColor Yellow
     Invoke-Sc -Args @("config", $ServiceName, "binPath=", "`"$ExePath`"", "start=", "auto") `
               -SuccessMessage "Service binary path updated."
 } else {

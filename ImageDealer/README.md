@@ -37,6 +37,13 @@ The environment is selected via the `DOTNET_ENVIRONMENT` environment variable on
 
 ## Build & Publish
 
+The project is configured for **single-file, self-contained** publishing targeting **win-x64**:
+
+- `PublishSingleFile` — produces a single `ImageDealer.exe` (config files remain separate)
+- `SelfContained` — bundles the .NET runtime; no runtime install on the target machine
+- `RuntimeIdentifier` — `win-x64`
+- `IncludeNativeLibrariesForSelfExtract` — native libraries (e.g. NetVips) are extracted at runtime
+
 1. **Verify configuration**: Check the appropriate `appsettings.{Environment}.json` for correct Keycloak and API URLs before publishing.
 2. **Open a terminal** in the root solution directory.
 3. **Publish**:
@@ -44,7 +51,7 @@ The environment is selected via the `DOTNET_ENVIRONMENT` environment variable on
     dotnet publish .\ImageDealer\ImageDealer.csproj -c Release
   ```
 4. **Output location**:
-  `...\ImageDealer\bin\Release\net10.0\publish\`
+  `...\ImageDealer\bin\Release\net10.0\win-x64\publish\`
 
 ---
 
@@ -53,7 +60,7 @@ The environment is selected via the `DOTNET_ENVIRONMENT` environment variable on
 ### Prerequisites
 
 - The cloud services (Keycloak, ImageDealer API, Hasura, S3) must be running in the target environment
-- The target machine needs internet access (for first-time .NET runtime install and ongoing S3 uploads)
+- The target machine needs internet access for ongoing S3 uploads (no .NET runtime install required — the service is self-contained)
 
 ### 1. Prepare Files on the Target Machine
 
@@ -84,9 +91,8 @@ Set-ExecutionPolicy Bypass -Scope Process -Force
 ### What the Script Does
 
 - **Pre-flight Check**: Validates that `C:\TriVision\ImageDealer\Service\ImageDealer.exe` exists
-- **Runtime Install**: Downloads and installs the **.NET 10 Desktop Runtime** (if not already present)
 - **Security**: Grants the Windows `SYSTEM` account Full Control over the Service folder
-- **Service Registration**: Creates and starts the `ImageDealer` Windows Service
+- **Service Registration**: Creates or updates the `ImageDealer` Windows Service (binPath, description, start type). If the service is already running, it is stopped first so the updated binary takes effect, then started again.
 
 ---
 
@@ -360,7 +366,7 @@ The service reads from `appsettings.json` with environment overrides (`appsettin
 The **ImageDealerUI** is a separate, optional WPF application. If needed, publish it separately and place it in:
 `C:\TriVision\ImageDealer\UI\`
 
-*(The deployment script already installs the Desktop Runtime required for the UI to run.)*
+*(The ImageDealer service is self-contained and requires no runtime install. The UI has its own runtime requirements — see the ImageDealerUI README.)*
 
 ---
 

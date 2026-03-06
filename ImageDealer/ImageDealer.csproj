@@ -5,7 +5,6 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <!--<PublishAot>true</PublishAot>-->
     <UserSecretsId>dotnet-ImageDealer-5fd70739-d8ba-4020-b649-cd4ddf2aa278</UserSecretsId>
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
