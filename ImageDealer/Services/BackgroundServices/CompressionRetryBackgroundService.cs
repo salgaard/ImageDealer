@@ -124,7 +124,7 @@ public sealed class CompressionRetryBackgroundService : BackgroundService
         var imageExtensions = ImageDealerConstants.SupportedImageExtensions;
 
         var files = new DirectoryInfo(failedPath)
-            .GetFiles()
+            .GetFiles("*.*", SearchOption.AllDirectories)
             .Where(f => imageExtensions.Contains(f.Extension.ToLowerInvariant()))
             .OrderBy(f => f.CreationTimeUtc)
             .Take(MaxFilesPerScan)

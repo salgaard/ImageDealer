@@ -1,3 +1,4 @@
+using ImageDealer.Helpers;
 using ImageDealer.Models;
 using ImageDealer.Services.BackgroundServices;
 using Microsoft.Extensions.Logging;
@@ -71,7 +72,7 @@ public sealed class FileProcessorService : IFileProcessorService
         var imageExtensions = ImageDealerConstants.SupportedImageExtensions;
 
         var files = new DirectoryInfo(path)
-            .GetFiles()
+            .GetFiles("*.*", SearchOption.AllDirectories)
             .Where(f =>
                 imageExtensions.Contains(f.Extension.ToLowerInvariant()) &&
                 IsFileReady(f.FullName))
@@ -231,11 +232,46 @@ public sealed class FileProcessorService : IFileProcessorService
             async (file, ct) =>
             {
                 var originalFileName = file.Name;
-                var compressedFileName = Path.GetFileNameWithoutExtension(originalFileName) + compressedExtension;
-                var compressingFilePath = Path.Combine(compressingPath, originalFileName);
+                var fileDir = Path.GetDirectoryName(file.FullName) ?? string.Empty;
+                var iniPath = Path.Combine(fileDir, Path.GetFileNameWithoutExtension(originalFileName) + ".ini");
+
+                var (lane, cavity) = IniSidecarParser.TryParse(iniPath, _logger);
+                var parsed = NewImageFilenameParser.TryParse(originalFileName);
+
+                if (parsed is null)
+                {
+                    _logger.LogWarning("Could not parse filename {File}, moving to compression failed", originalFileName);
+                    var unparseableFailedPath = Path.Combine(failedPath, originalFileName);
+                    try
+                    {
+                        if (file.Exists && IsFileReady(file.FullName))
+                            File.Move(file.FullName, unparseableFailedPath, overwrite: true);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Failed to move unparseable file {File} to compression failed", originalFileName);
+                    }
+                    Interlocked.Increment(ref failed);
+                    return;
+                }
+
+                var (timestamp, cameraOrientation) = parsed.Value;
+                var newBaseName = $"{timestamp}_{lane}_{cavity}_{cameraOrientation}";
+                var newBmpName = newBaseName + ".bmp";
+
+                var compressingFilePath = Path.Combine(compressingPath, newBmpName);
+                var suffix = 0;
+                while (File.Exists(compressingFilePath))
+                {
+                    suffix++;
+                    newBmpName = $"{newBaseName}_{suffix}.bmp";
+                    compressingFilePath = Path.Combine(compressingPath, newBmpName);
+                }
+
+                var compressedFileName = Path.GetFileNameWithoutExtension(newBmpName) + compressedExtension;
                 var compressedFilePath = Path.Combine(compressedPath, compressedFileName);
                 var uploadableFilePath = Path.Combine(uploadablePath, compressedFileName);
-                var failedFilePath = Path.Combine(failedPath, originalFileName);
+                var failedFilePath = Path.Combine(failedPath, newBmpName);
 
                 try
                 {
@@ -266,6 +302,16 @@ public sealed class FileProcessorService : IFileProcessorService
                         return;
                     }
 
+                    try
+                    {
+                        if (File.Exists(iniPath))
+                            File.Delete(iniPath);
+                    }
+                    catch (IOException ex)
+                    {
+                        _logger.LogDebug(ex, "Could not delete ini sidecar after processing {File}", originalFileName);
+                    }
+
                     _statusNotifier.RequestStatusUpdateIfNeeded();
 
                     bool success = await _compressionService.CompressToJpegAsync(
@@ -277,7 +323,7 @@ public sealed class FileProcessorService : IFileProcessorService
 
                     if (!success)
                     {
-                        _logger.LogWarning("Compression failed for {File}, moved to failed", originalFileName);
+                        _logger.LogWarning("Compression failed for {File}, moved to failed", newBmpName);
                         File.Move(compressingFilePath, failedFilePath, overwrite: true);
                         Interlocked.Increment(ref failed);
                         return;
@@ -289,7 +335,7 @@ public sealed class FileProcessorService : IFileProcessorService
                 if (!await TryMoveFileAsync(compressedFilePath, uploadableFilePath, ct))
                 {
                     var (succeededDelta, failedDelta) = HandleCompressedFileMoveFailure(
-                        originalFileName,
+                        compressedFileName,
                         compressedFilePath,
                         uploadableFilePath,
                         uploadStagingFailedPath,
@@ -300,7 +346,7 @@ public sealed class FileProcessorService : IFileProcessorService
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    _logger.LogError(ex, "Error compressing {FileName}", originalFileName);
+                    _logger.LogError(ex, "Error compressing {FileName}", newBmpName);
                     if (File.Exists(compressingFilePath))
                         File.Move(compressingFilePath, failedFilePath, overwrite: true);
                     Interlocked.Increment(ref failed);

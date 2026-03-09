@@ -60,7 +60,7 @@ public sealed class StatusBuilder : IStatusBuilder
 
             try
             {
-                return Directory.GetFiles(path)
+                return Directory.GetFiles(path, "*.*", SearchOption.AllDirectories)
                     .Where(f => extensions.Contains(Path.GetExtension(f).ToLowerInvariant()))
                     .Select(Path.GetFileName)
                     .OrderBy(n => n)

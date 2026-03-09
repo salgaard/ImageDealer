@@ -19,5 +19,12 @@ namespace Shared.Contracts.Responses
 
         [JsonPropertyName("traceId")]
         public string? TraceId { get; set; }
+
+        /// <summary>
+        /// Optional error code (e.g. ProductNotFound, Validation) for client-side retry logic.
+        /// When present, ImageDealer uses this instead of inferring from HTTP status.
+        /// </summary>
+        [JsonPropertyName("errorCode")]
+        public string? ErrorCode { get; set; }
     }
 }

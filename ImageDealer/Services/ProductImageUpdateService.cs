@@ -72,9 +72,9 @@ namespace ImageDealer.Services
                         response.StatusCode,
                         error?.Message ?? "Unknown error");
 
-                    var statusCode = (int)response.StatusCode;
-                    var isClientError = statusCode is >= 400 and < 500;
-                    var errorCode = isClientError ? "Validation" : "ServerError";
+                    var errorCode = !string.IsNullOrWhiteSpace(error?.ErrorCode)
+                        ? error.ErrorCode
+                        : ((int)response.StatusCode) is >= 400 and < 500 ? "Validation" : "ServerError";
 
                     return OperationResult<UpdateProductImagesResponse>.Failure(
                         errorCode,

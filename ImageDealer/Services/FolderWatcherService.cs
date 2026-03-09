@@ -58,7 +58,7 @@ public sealed class FolderWatcherService : IFolderWatcher
         _watcher = new FileSystemWatcher(_watchPath)
         {
             EnableRaisingEvents = true,
-            IncludeSubdirectories = false,
+            IncludeSubdirectories = true,
             NotifyFilter = _notifyFilter,
             InternalBufferSize = 64 * 1024
         };
