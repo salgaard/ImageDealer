@@ -34,5 +34,8 @@ namespace Shared.Contracts.Responses
 
         [JsonIgnore]
         public bool IsPartialSuccess => Failed > 0 && Successful > 0;
+
+        [JsonIgnore]
+        public bool IsFullFailure => Failed > 0 && (Successful == null || Successful == 0);
     }
 }

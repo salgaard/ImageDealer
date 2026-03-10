@@ -102,6 +102,14 @@ namespace ImageDealer.Services
                         apiResult.GroupsProcessed,
                         string.Join(", ", apiResult.Errors ?? new List<string>()));
                 }
+                else if (apiResult.IsFullFailure)
+                {
+                    _logger.LogError(
+                        "All product image updates failed: {Failed}/{Total} failed. Errors: {Errors}",
+                        apiResult.Failed,
+                        apiResult.GroupsProcessed,
+                        string.Join(", ", apiResult.Errors ?? new List<string>()));
+                }
                 else
                 {
                     _logger.LogInformation(
@@ -115,7 +123,9 @@ namespace ImageDealer.Services
                     ? OperationResult<UpdateProductImagesResponse>.Success(apiResult)
                     : OperationResult<UpdateProductImagesResponse>.Failure(
                         "Unexpected",
-                        apiResult.Message ?? "Update reported failure without explicit error code");
+                        !string.IsNullOrWhiteSpace(apiResult.Message)
+                            ? apiResult.Message
+                            : string.Join(", ", apiResult.Errors ?? new List<string>()));
             }
             catch (Exception ex)
             {
