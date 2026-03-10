@@ -25,7 +25,7 @@ namespace ImageDealer.Services
 
     /// <summary>
     /// In-memory cache of the current Keycloak token; coordinates refresh with
-    /// the token refresh service and blocks callers when the network is offline.
+    /// the token refresh service and blocks callers when the API is unreachable.
     /// </summary>
     public class KeycloakTokenCache : IKeycloakTokenCache
     {
@@ -52,13 +52,13 @@ namespace ImageDealer.Services
         }
 
         /// <summary>
-        /// Returns a valid access token, performing login or refresh if needed; blocks until network is online when offline.
+        /// Returns a valid access token, performing login or refresh if needed; blocks until API is reachable when unreachable.
         /// </summary>
         public async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken = default)
         {
             if (!_networkHealth.IsApiReachable)
             {
-                _logger.LogWarning("Network offline — delaying Keycloak access token retrieval until connectivity is restored");
+                _logger.LogWarning("API is unreachable — delaying Keycloak access token retrieval until API is reachable");
                 await _networkHealth.WaitForOnlineAsync(cancellationToken);
             }
 
@@ -126,7 +126,7 @@ namespace ImageDealer.Services
             {
                 if (!_networkHealth.IsApiReachable)
                 {
-                    _logger.LogWarning("Network offline — delaying Keycloak token refresh until connectivity is restored");
+                    _logger.LogWarning("API is unreachable — delaying Keycloak token refresh until API is reachable");
                     await _networkHealth.WaitForOnlineAsync(cancellationToken);
                 }
 
@@ -159,7 +159,7 @@ namespace ImageDealer.Services
             {
                 if (!_networkHealth.IsApiReachable)
                 {
-                    _logger.LogWarning("Network offline — delaying Keycloak authentication until connectivity is restored");
+                    _logger.LogWarning("API is unreachable — delaying Keycloak authentication until API is reachable");
                     await _networkHealth.WaitForOnlineAsync(cancellationToken);
                 }
 

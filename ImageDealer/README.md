@@ -310,7 +310,7 @@ The service reads from `appsettings.json` with environment overrides (`appsettin
 | `ProductUpdateMaxRetries`                | Max retry attempts per batch before persisting to failed JSON                                                                  | `3`                                |
 | `ProductUpdateRetryBaseDelayMs`          | Base delay for product update exponential backoff (milliseconds)                                                               | `2000`                             |
 | `NetworkHealthCheckIntervalSeconds`      | Interval between network health checks (seconds)                                                                               | `30`                               |
-| `NetworkHealthFailureThreshold`          | Number of consecutive failed checks before considering the network offline                                                     | `3`                                |
+| `NetworkHealthFailureThreshold`          | Number of consecutive failed checks before considering the API unreachable                                                     | `3`                                |
 | `NetworkHealthRelativeEndpoint`          | Relative endpoint used for network health checks                                                                               | `/health`                          |
 | `ProductUpdateMaxLifetimeAttempts`       | Max lifetime attempts per S3 key before moving to dead-letter JSON                                                             | `20`                               |
 | `MaxConsecutiveFailuresBeforeEscalation` | Consecutive failure threshold before logging a critical error                                                                  | `10`                               |

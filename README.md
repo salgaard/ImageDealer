@@ -322,7 +322,7 @@ Configuration is split across environment-specific files:
 | `UploadRetryCooldownSeconds` | Seconds before upload-failed files are retried again after max attempts (Development: 10, Production: 3600) | `3600` |
 | `UnhandledLogFileName` | File name for unhandled error log entries | `unhandled.log` |
 | `NetworkHealthCheckIntervalSeconds` | Interval between network health checks (seconds) | `30` (preview/production), `10` (development) |
-| `NetworkHealthFailureThreshold` | Number of consecutive failed checks before considering the network offline | `3` (preview/production), `1` (development) |
+| `NetworkHealthFailureThreshold` | Number of consecutive failed checks before considering the API unreachable | `3` (preview/production), `1` (development) |
 | `NetworkHealthRelativeEndpoint` | Relative endpoint used for network health checks | `/health` |
 
 #### `DevTools`

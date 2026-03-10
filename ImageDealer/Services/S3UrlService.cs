@@ -17,7 +17,7 @@ namespace ImageDealer.Services
     {
         /// <summary>
         /// Fetches or returns a cached presigned POST URL with rich success/error result;
-        /// respects network health and skips fetch when offline.
+        /// respects API reachability and skips fetch when API is unreachable.
         /// </summary>
         Task<OperationResult<S3PresignedPost>> GetPresignedPostResultAsync(CancellationToken cancellationToken);
     }
@@ -31,7 +31,7 @@ namespace ImageDealer.Services
         private readonly HttpClient _httpClient;
         private readonly ILogger<S3UrlService> _logger;
         private readonly INetworkHealthService _networkHealth;
-        // Throttles offline log messages to avoid spam when network is down
+        // Throttles API-unreachable log messages to avoid spam when API is unreachable
         private bool _loggedOfflineForCurrentPeriod;
         private S3PresignedPost? _cachedPresignedPost;
         private DateTime _presignedPostExpiresAt = DateTime.MinValue;
@@ -47,7 +47,7 @@ namespace ImageDealer.Services
 
         /// <summary>
         /// Fetches or returns a cached presigned POST URL with rich success/error result;
-        /// respects network health and skips fetch when offline.
+        /// respects API reachability and skips fetch when API is unreachable.
         /// </summary>
         public async Task<OperationResult<S3PresignedPost>> GetPresignedPostResultAsync(CancellationToken cancellationToken)
         {
@@ -56,12 +56,12 @@ namespace ImageDealer.Services
                 if (!_loggedOfflineForCurrentPeriod)
                 {
                     _loggedOfflineForCurrentPeriod = true;
-                    _logger.LogWarning("Network offline — skipping presigned POST URL fetch until connectivity is restored");
+                    _logger.LogWarning("API is unreachable — skipping presigned POST URL fetch until API is reachable");
                 }
 
                 return OperationResult<S3PresignedPost>.Failure(
                     "Network",
-                    "Network offline — presigned POST URL fetch skipped");
+                    "API is unreachable — presigned POST URL fetch skipped");
             }
             else if (_loggedOfflineForCurrentPeriod)
             {

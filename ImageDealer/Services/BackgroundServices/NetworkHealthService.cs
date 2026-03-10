@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 namespace ImageDealer.Services.BackgroundServices;
 
 /// <summary>
-/// Abstraction for current network reachability and waiting until the network is online.
+/// Abstraction for API reachability and waiting until the API is reachable.
 /// </summary>
 public interface INetworkHealthService
 {
@@ -22,8 +22,8 @@ public interface INetworkHealthService
 }
 
 /// <summary>
-/// Periodically probes a configurable endpoint to determine if the machine has
-/// outbound connectivity; used by upload and product-update logic to avoid futile calls.
+/// Periodically probes a configurable endpoint to determine if the API is reachable;
+/// used by upload and product-update logic to avoid futile calls.
 /// </summary>
 public sealed class NetworkHealthService : BackgroundService, INetworkHealthService
 {
@@ -54,12 +54,32 @@ public sealed class NetworkHealthService : BackgroundService, INetworkHealthServ
     public DateTimeOffset? LastCheckUtc => _lastCheckUtc;
 
     /// <summary>
-    /// Runs the main loop: periodically probes the health endpoint and updates online/offline state.
+    /// Runs an initial probe before starting the background loop so dependent services see accurate state at startup.
+    /// </summary>
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("NetworkHealthService starting");
+        try
+        {
+            await ProbeOnceAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Initial API health probe failed; background loop will retry");
+        }
+
+        await base.StartAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Runs the main loop: periodically probes the health endpoint and updates API reachable state.
     /// </summary>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _logger.LogInformation("NetworkHealthService starting");
-
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -92,7 +112,7 @@ public sealed class NetworkHealthService : BackgroundService, INetworkHealthServ
         _logger.LogInformation("NetworkHealthService stopping");
     }
 
-    /// <summary>Returns when the network is considered online, or throws if cancelled.</summary>
+    /// <summary>Returns when the API is considered reachable, or throws if cancelled.</summary>
     public Task WaitForOnlineAsync(CancellationToken cancellationToken)
     {
         if (IsApiReachable)

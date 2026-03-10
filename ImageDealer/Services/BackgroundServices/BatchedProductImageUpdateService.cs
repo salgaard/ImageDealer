@@ -170,7 +170,7 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
                 if (!_networkHealth.IsApiReachable)
                 {
                     _logger.LogWarning(
-                        "Network offline — skipping product image batch update for {Count} keys until connectivity is restored",
+                        "API is unreachable — skipping product image batch update for {Count} keys until API is reachable",
                         keys.Count);
                     await _networkHealth.WaitForOnlineAsync(ct);
                     continue;

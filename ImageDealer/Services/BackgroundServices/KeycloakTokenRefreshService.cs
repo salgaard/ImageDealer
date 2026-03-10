@@ -6,7 +6,7 @@ namespace ImageDealer.Services.BackgroundServices
 {
     /// <summary>
     /// Periodically refreshes the Keycloak access token (e.g. at ~80% of lifetime)
-    /// so API calls keep working; waits for network before refreshing when offline.
+    /// so API calls keep working; waits for API reachability before refreshing when API is unreachable.
     /// </summary>
     public class KeycloakTokenRefreshService : BackgroundService
     {
@@ -36,7 +36,7 @@ namespace ImageDealer.Services.BackgroundServices
 
             if (!_networkHealth.IsApiReachable)
             {
-                _logger.LogWarning("Network offline — delaying initial Keycloak authentication until connectivity is restored");
+                _logger.LogWarning("API is unreachable — delaying initial Keycloak authentication until API is reachable");
                 try
                 {
                     await _networkHealth.WaitForOnlineAsync(stoppingToken);
@@ -65,7 +65,7 @@ namespace ImageDealer.Services.BackgroundServices
                 {
                     if (!_networkHealth.IsApiReachable)
                     {
-                        _logger.LogWarning("Network offline — skipping Keycloak token refresh until connectivity is restored");
+                        _logger.LogWarning("API is unreachable — skipping Keycloak token refresh until API is reachable");
                         await _networkHealth.WaitForOnlineAsync(stoppingToken);
                         continue;
                     }

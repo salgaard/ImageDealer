@@ -51,7 +51,7 @@ namespace ImageDealer.Services
             {
                 if (!_networkHealth.IsApiReachable)
                 {
-                    _logger.LogWarning("Network offline — fast-failing upload for {FileName} with NetworkUnavailable", fileName);
+                    _logger.LogWarning("API is unreachable — fast-failing upload for {FileName} with NetworkUnavailable", fileName);
                     return new UploadResult
                     {
                         Success = false,

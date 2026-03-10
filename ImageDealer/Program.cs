@@ -137,10 +137,10 @@ public static partial class Program
         builder.Services.AddSingleton<IProcessingController, ProcessingControllerService>();
         builder.Services.AddSingleton<IStatusUpdateNotifier, StatusUpdateNotifier>();
 
-        // Background services (infrastructure: auth, network, UI)
+        // Background services (infrastructure: network first, then auth, UI)
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<NetworkHealthService>());
         builder.Services.AddHostedService<KeycloakTokenRefreshService>();
         builder.Services.AddHostedService<NamedPipeServer>(sp => sp.GetRequiredService<NamedPipeServer>());
-        builder.Services.AddHostedService(sp => sp.GetRequiredService<NetworkHealthService>());
 
         // Background services (image pipeline: compress, upload, retries, product updates)
         builder.Services.AddHostedService(sp => sp.GetRequiredService<BatchedProductImageUpdateService>());

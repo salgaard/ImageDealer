@@ -46,7 +46,7 @@ namespace ImageDealer.Services
         }
 
         /// <summary>
-        /// Runs the main loop: waits for auto-enabled and network online, then uploads batches until auto is disabled or stopped.
+        /// Runs the main loop: waits for auto-enabled and API reachable, then uploads batches until auto is disabled or stopped.
         /// </summary>
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
@@ -86,7 +86,7 @@ namespace ImageDealer.Services
 
                 if (!_networkHealth.IsApiReachable)
                 {
-                    _logger.LogWarning("Network is offline — pausing uploads until connectivity is restored");
+                    _logger.LogWarning("API is unreachable — pausing uploads until API is reachable");
                     try
                     {
                         await _networkHealth.WaitForOnlineAsync(stoppingToken);
@@ -123,7 +123,7 @@ namespace ImageDealer.Services
                 {
                     if (!_networkHealth.IsApiReachable)
                     {
-                        _logger.LogWarning("Network went offline during upload loop — breaking current batch processing");
+                        _logger.LogWarning("API became unreachable during upload loop — breaking current batch processing");
                         break;
                     }
 
