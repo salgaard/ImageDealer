@@ -1,4 +1,5 @@
 using ImageDealer.Models;
+using ImageDealer.Services;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -17,6 +18,7 @@ public sealed class DeadLetterRetryBackgroundService : BackgroundService
     private readonly IProductUpdateKeyStore _keyStore;
     private readonly IProductImageUpdateQueue _queue;
     private readonly IProcessingController _processingController;
+    private readonly IStatusUpdateNotifier _statusNotifier;
     private readonly ILogger<DeadLetterRetryBackgroundService> _logger;
 
     /// <summary>Creates the dead-letter retry service with configuration and dependencies.</summary>
@@ -25,12 +27,14 @@ public sealed class DeadLetterRetryBackgroundService : BackgroundService
         IProductUpdateKeyStore keyStore,
         IProductImageUpdateQueue queue,
         IProcessingController processingController,
+        IStatusUpdateNotifier statusNotifier,
         ILogger<DeadLetterRetryBackgroundService> logger)
     {
         _options = options;
         _keyStore = keyStore;
         _queue = queue;
         _processingController = processingController;
+        _statusNotifier = statusNotifier;
         _logger = logger;
     }
 
@@ -98,5 +102,6 @@ public sealed class DeadLetterRetryBackgroundService : BackgroundService
         }
 
         _logger.LogInformation("Recovered {Count} dead-letter keys for retry: {Keys}", eligible.Count, string.Join(", ", eligible));
+        _statusNotifier.RequestStatusUpdateIfNeeded();
     }
 }

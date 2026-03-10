@@ -30,6 +30,7 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
     private readonly IProductUpdateKeyStore _keyStore;
     private readonly IProductImageUpdateService _updateService;
     private readonly INetworkHealthService _networkHealth;
+    private readonly IStatusUpdateNotifier _statusNotifier;
     private int _consecutiveFailures;
 
     /// <summary>Creates the batch service with configuration and dependencies.</summary>
@@ -38,13 +39,15 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
         ILogger<BatchedProductImageUpdateService> logger,
         IProductUpdateKeyStore keyStore,
         IProductImageUpdateService updateService,
-        INetworkHealthService networkHealth)
+        INetworkHealthService networkHealth,
+        IStatusUpdateNotifier statusNotifier)
     {
         _options = options;
         _logger = logger;
         _keyStore = keyStore;
         _updateService = updateService;
         _networkHealth = networkHealth;
+        _statusNotifier = statusNotifier;
         _channel = Channel.CreateBounded<string>(new BoundedChannelOptions(1000)
         {
             FullMode = BoundedChannelFullMode.Wait,
@@ -179,6 +182,7 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
                     await _keyStore.RemoveFailedKeysAsync(keys, ct);
                     await _keyStore.ResetAttemptsAsync(keys, ct);
                     await _keyStore.RemoveDeadLetterKeysAsync(keys, ct);
+                    _statusNotifier.RequestStatusUpdateIfNeeded();
                     return;
                 }
 
@@ -194,6 +198,7 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
                     await _keyStore.RemoveFailedKeysAsync(keys, ct);
                     await _keyStore.AddDeadLetterKeysAsync(keys, ct);
                     _ = await _keyStore.IncrementAttemptsAndClassifyAsync(keys, ct);
+                    _statusNotifier.RequestStatusUpdateIfNeeded();
                     return;
                 }
 
@@ -246,9 +251,13 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
         }
 
         if (toRetry.Count == 0)
+        {
+            _statusNotifier.RequestStatusUpdateIfNeeded();
             return;
+        }
 
         await _keyStore.AddFailedKeysAsync(toRetry, ct);
+        _statusNotifier.RequestStatusUpdateIfNeeded();
 
         try
         {

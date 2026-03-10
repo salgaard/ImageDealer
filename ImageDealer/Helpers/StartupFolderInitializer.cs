@@ -1,3 +1,4 @@
+using System.Text;
 using ImageDealer.Models;
 using Microsoft.Extensions.Logging;
 
@@ -68,7 +69,7 @@ public static class StartupFolderInitializer
             var path = Path.Combine(basePath, fileName);
             if (!File.Exists(path))
             {
-                File.WriteAllText(path, "[]");
+                File.WriteAllText(path, "[]", Encoding.UTF8);
                 logger.LogDebug("Created empty metadata file {Path}", path);
             }
         }
@@ -79,7 +80,7 @@ public static class StartupFolderInitializer
             var path = Path.Combine(basePath, fileName);
             if (!File.Exists(path))
             {
-                File.WriteAllText(path, "{}");
+                File.WriteAllText(path, "{}", Encoding.UTF8);
                 logger.LogDebug("Created empty metadata file {Path}", path);
             }
         }

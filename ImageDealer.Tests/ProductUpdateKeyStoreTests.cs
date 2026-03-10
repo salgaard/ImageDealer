@@ -139,4 +139,71 @@ public class ProductUpdateKeyStoreTests
         Assert.Single(toDeadLetter);
         Assert.Equal("key3", toDeadLetter[0]);
     }
+
+    [Fact]
+    public async Task GetFailedKeysAsync_WhenFileCorrupted_ReturnsEmptyAndRepairsFile()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+        var store = new ProductUpdateKeyStore(options, NullLogger<ProductUpdateKeyStore>.Instance);
+
+        var failedPath = Path.Combine(basePath, options.FailedProductUpdatesFileName);
+        await File.WriteAllBytesAsync(failedPath, [0x00, 0x00, 0x5B]); // null bytes + '[' - invalid JSON start
+
+        var keys = await store.GetFailedKeysAsync();
+        Assert.Empty(keys);
+
+        var repairedContent = await File.ReadAllTextAsync(failedPath, new System.Text.UTF8Encoding(false));
+        Assert.Equal("[]", repairedContent);
+    }
+
+    [Fact]
+    public async Task GetPendingKeysAsync_WhenFileCorrupted_ReturnsEmptyAndRepairsFile()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+        var store = new ProductUpdateKeyStore(options, NullLogger<ProductUpdateKeyStore>.Instance);
+
+        var pendingPath = Path.Combine(basePath, options.PendingProductUpdatesFileName);
+        await File.WriteAllBytesAsync(pendingPath, [0x00, 0x00, 0x5B]);
+
+        var keys = await store.GetPendingKeysAsync();
+        Assert.Empty(keys);
+
+        var repairedContent = await File.ReadAllTextAsync(pendingPath, new System.Text.UTF8Encoding(false));
+        Assert.Equal("[]", repairedContent);
+    }
+
+    [Fact]
+    public async Task GetDeadLetterKeysAsync_WhenFileCorrupted_ReturnsEmptyAndRepairsFile()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+        var store = new ProductUpdateKeyStore(options, NullLogger<ProductUpdateKeyStore>.Instance);
+
+        var deadLetterPath = Path.Combine(basePath, options.DeadLetterProductUpdatesFileName);
+        await File.WriteAllTextAsync(deadLetterPath, "corrupt {{{");
+
+        var keys = await store.GetDeadLetterKeysAsync();
+        Assert.Empty(keys);
+
+        var repairedContent = await File.ReadAllTextAsync(deadLetterPath, new System.Text.UTF8Encoding(false));
+        Assert.Equal("{}", repairedContent);
+    }
+
+    [Fact]
+    public async Task GetPendingKeysAsync_WhenFileHasUtf16Encoding_ReadsCorrectly()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+        var store = new ProductUpdateKeyStore(options, NullLogger<ProductUpdateKeyStore>.Instance);
+
+        var pendingPath = Path.Combine(basePath, options.PendingProductUpdatesFileName);
+        File.WriteAllText(pendingPath, """["utf16key1","utf16key2"]""", System.Text.Encoding.Unicode);
+
+        var keys = await store.GetPendingKeysAsync();
+        Assert.Equal(2, keys.Count);
+        Assert.Contains("utf16key1", keys);
+        Assert.Contains("utf16key2", keys);
+    }
 }

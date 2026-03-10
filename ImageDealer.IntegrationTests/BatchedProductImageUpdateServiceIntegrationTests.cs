@@ -31,7 +31,8 @@ public class BatchedProductImageUpdateServiceIntegrationTests
         var network = new FakeNetworkHealthService { };
         network.SetOnline(true);
 
-        var service = new BatchedProductImageUpdateService(options, logger, keyStore, updateService, network);
+        var statusNotifier = new StatusUpdateNotifier();
+        var service = new BatchedProductImageUpdateService(options, logger, keyStore, updateService, network, statusNotifier);
         return (service, updateService, network, basePath, options);
     }
 

@@ -1,3 +1,4 @@
+using ImageDealer.Helpers;
 using ImageDealer.Models;
 using Shared.Serialization;
 using System.Text.Json;
@@ -333,17 +334,12 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
         {
             await _attemptsFileLock.WaitAsync(ct);
 
-            Dictionary<string, int> existing;
-            if (File.Exists(_attemptsPath))
-            {
-                var json = await File.ReadAllTextAsync(_attemptsPath, ct);
-                existing = JsonSerializer.Deserialize<Dictionary<string, int>>(json) ??
-                           new Dictionary<string, int>(StringComparer.Ordinal);
-            }
-            else
-            {
-                existing = new Dictionary<string, int>(StringComparer.Ordinal);
-            }
+            var existing = await JsonFileHelper.TryReadJsonAsync(
+                _attemptsPath,
+                json => JsonSerializer.Deserialize<Dictionary<string, int>>(json) ?? new Dictionary<string, int>(StringComparer.Ordinal),
+                () => new Dictionary<string, int>(StringComparer.Ordinal),
+                _logger,
+                ct);
 
             var maxLifetimeAttempts = _options.ProductUpdateMaxLifetimeAttempts > 0
                 ? _options.ProductUpdateMaxLifetimeAttempts
@@ -362,7 +358,7 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
             }
 
             var newJson = JsonSerializer.Serialize(existing);
-            await WriteJsonWithRetryAsync(_attemptsPath, newJson);
+            await WriteJsonWithRetryAsync(_attemptsPath, newJson, ct);
         }
         catch (Exception ex)
         {
@@ -384,12 +380,15 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
         try
         {
             await _attemptsFileLock.WaitAsync(ct);
-            if (!File.Exists(_attemptsPath))
-                return;
+            var existing = await JsonFileHelper.TryReadJsonAsync(
+                _attemptsPath,
+                json => JsonSerializer.Deserialize<Dictionary<string, int>>(json) ?? new Dictionary<string, int>(StringComparer.Ordinal),
+                () => new Dictionary<string, int>(StringComparer.Ordinal),
+                _logger,
+                ct);
 
-            var json = await File.ReadAllTextAsync(_attemptsPath, ct);
-            var existing = JsonSerializer.Deserialize<Dictionary<string, int>>(json) ??
-                           new Dictionary<string, int>(StringComparer.Ordinal);
+            if (existing.Count == 0)
+                return;
 
             var removeSet = new HashSet<string>(keys, StringComparer.Ordinal);
             foreach (var key in removeSet)
@@ -398,7 +397,7 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
             }
 
             var newJson = JsonSerializer.Serialize(existing);
-            await WriteJsonWithRetryAsync(_attemptsPath, newJson);
+            await WriteJsonWithRetryAsync(_attemptsPath, newJson, ct);
         }
         catch (Exception ex)
         {
@@ -412,17 +411,19 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
 
     private async Task<List<string>> ReadListAsync(string path, CancellationToken ct)
     {
-        if (!File.Exists(path))
-            return [];
-
-        var json = await File.ReadAllTextAsync(path, ct);
-        return JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString) ?? [];
+        return await JsonFileHelper.TryReadJsonAsync(
+            path,
+            json => JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString) ?? [],
+            () => [],
+            _logger,
+            ct,
+            repairWithContent: "[]");
     }
 
     private async Task WriteListAsync(string path, List<string> list, CancellationToken ct)
     {
         var json = JsonSerializer.Serialize(list, SharedJsonSerializerContext.Default.ListString);
-        await WriteJsonWithRetryAsync(path, json);
+        await WriteJsonWithRetryAsync(path, json, ct);
     }
 
     /// <summary>
@@ -431,34 +432,39 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
     /// </summary>
     private async Task<Dictionary<string, string>> ReadDeadLetterDictAsync(CancellationToken ct)
     {
-        if (!File.Exists(_deadLetterKeysPath))
-            return new Dictionary<string, string>(StringComparer.Ordinal);
-
-        var json = await File.ReadAllTextAsync(_deadLetterKeysPath, ct);
-        using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
-
-        if (root.ValueKind == JsonValueKind.Object)
-        {
-            var dict = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var prop in root.EnumerateObject())
-                dict[prop.Name] = prop.Value.GetString() ?? string.Empty;
-            return dict;
-        }
-
-        if (root.ValueKind == JsonValueKind.Array)
-        {
-            var dict = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var elem in root.EnumerateArray())
+        return await JsonFileHelper.TryReadJsonAsync(
+            _deadLetterKeysPath,
+            json =>
             {
-                var key = elem.GetString();
-                if (!string.IsNullOrEmpty(key))
-                    dict[key] = string.Empty;
-            }
-            return dict;
-        }
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
 
-        return new Dictionary<string, string>(StringComparer.Ordinal);
+                if (root.ValueKind == JsonValueKind.Object)
+                {
+                    var dict = new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (var prop in root.EnumerateObject())
+                        dict[prop.Name] = prop.Value.GetString() ?? string.Empty;
+                    return dict;
+                }
+
+                if (root.ValueKind == JsonValueKind.Array)
+                {
+                    var dict = new Dictionary<string, string>(StringComparer.Ordinal);
+                    foreach (var elem in root.EnumerateArray())
+                    {
+                        var key = elem.GetString();
+                        if (!string.IsNullOrEmpty(key))
+                            dict[key] = string.Empty;
+                    }
+                    return dict;
+                }
+
+                return new Dictionary<string, string>(StringComparer.Ordinal);
+            },
+            () => new Dictionary<string, string>(StringComparer.Ordinal),
+            _logger,
+            ct,
+            repairWithContent: "{}");
     }
 
     private async Task WriteDeadLetterDictAsync(Dictionary<string, string> dict, CancellationToken ct)
@@ -471,16 +477,17 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
             return;
         }
         var json = JsonSerializer.Serialize(dict);
-        await WriteJsonWithRetryAsync(_deadLetterKeysPath, json);
+        await WriteJsonWithRetryAsync(_deadLetterKeysPath, json, ct);
     }
 
     private async Task RemoveKeysFromListAsync(string path, IEnumerable<string> keysToRemove, CancellationToken ct)
     {
-        if (!File.Exists(path))
-            return;
-
-        var json = await File.ReadAllTextAsync(path, ct);
-        var existing = JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString) ?? [];
+        var existing = await JsonFileHelper.TryReadJsonAsync(
+            path,
+            json => JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString) ?? [],
+            () => new List<string>(),
+            _logger,
+            ct);
 
         if (existing.Count == 0)
             return;
@@ -496,32 +503,26 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
         else
         {
             var newJson = JsonSerializer.Serialize(remaining, SharedJsonSerializerContext.Default.ListString);
-            await WriteJsonWithRetryAsync(path, newJson);
+            await WriteJsonWithRetryAsync(path, newJson, ct);
             _logger.LogDebug("Updated file at {Path}, remaining keys {Count}", path, remaining.Count);
         }
     }
 
-    private static async Task WriteJsonWithRetryAsync(string path, string json, int maxAttempts = 5, int initialDelayMs = 20)
+    private static async Task WriteJsonWithRetryAsync(string path, string json, CancellationToken ct, int maxAttempts = 5, int initialDelayMs = 20)
     {
         for (int attempt = 1; attempt <= maxAttempts; attempt++)
         {
             try
             {
-                using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read);
-                using var writer = new StreamWriter(stream);
-                await writer.WriteAsync(json);
-                await writer.FlushAsync();
+                await JsonFileHelper.WriteJsonAtomicAsync(path, json, ct);
                 return;
             }
             catch (IOException) when (attempt < maxAttempts)
             {
-                await Task.Delay(initialDelayMs * attempt);
+                await Task.Delay(initialDelayMs * attempt, ct);
             }
         }
 
-        using var finalStream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read);
-        using var finalWriter = new StreamWriter(finalStream);
-        await finalWriter.WriteAsync(json);
-        await finalWriter.FlushAsync();
+        await JsonFileHelper.WriteJsonAtomicAsync(path, json, ct);
     }
 }

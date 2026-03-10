@@ -123,7 +123,7 @@ Use these commands in an Admin PowerShell:
 | `ImageDealerBackgroundService`        | Watches `incoming/`, compresses images in batches, moves results to `uploadable/`                                                                                                                 |
 | `ImageUploadBackgroundService`        | Watches `uploadable/`, uploads to S3, enqueues product updates                                                                                                                                    |
 | `BatchedProductImageUpdateService`    | Batches S3 keys, sends product updates to API, persists failures for retry                                                                                                                        |
-| `CompressionRetryBackgroundService`   | Periodically retries images from the compression-failed folder by moving them back to `incoming/` while auto-processing is enabled                                                                |
+| `CompressionRetryBackgroundService`   | Periodically retries images from `compression_failed/` by moving them back to `incoming/` while auto-processing is enabled                                                                        |
 | `UploadStagingRetryBackgroundService` | Retries failures that occurred when moving files into the upload folder (staging); runs when `UploadStagingFailedFolder` is configured                                                            |
 | `UploadRetryBackgroundService`        | Retries S3 upload failures from `upload_failed/` by moving them back to `uploadable/` with per-file attempt limits and cooldown                                                                   |
 | `DeadLetterRetryBackgroundService`    | Periodically moves dead-letter product update keys back for retry after `ProductUpdateDeadLetterCooldownSeconds` expires; removes from dead-letter, resets attempts, adds to failed, and enqueues |
@@ -136,13 +136,13 @@ Use these commands in an Admin PowerShell:
 
 ```
 C:\TriVision\ImageDealer\Images\
-├── incoming/               # Raw images from inspection program
-├── compressing/            # Images currently being compressed
-├── compressed/             # Intermediate compressed files (before move to uploadable)
-├── uploadable/             # Compressed images ready for S3 upload
-├── compression-failed/     # Images where compression failed and are eligible for retry
-├── upload-failed/          # Images where upload to S3 failed after retries
-└── upload-staging-failed/  # Optional separate folder for failures during upload staging
+├── incoming/               # Raw images from inspection program (IncomingFolder)
+├── compressing/            # Images currently being compressed (CompressingFolder)
+├── compressed/             # Intermediate compressed files (CompressedFolder)
+├── uploadable/             # Compressed images ready for S3 upload (UploadableFolder)
+├── compression_failed/     # Compression failures, eligible for retry (CompressionFailedFolder)
+├── upload_failed/          # S3 upload failures after retries (UploadFailedFolder)
+└── upload_staging_failed/  # Staging failures when configured (UploadStagingFailedFolder)
 ```
 
 ---
@@ -164,9 +164,9 @@ Under the configured `BasePath` (typically `C:\TriVision\ImageDealer\Images`), t
 | `CompressingFolder` (e.g. `compressing/`)                   | Images currently being compressed. If the service crashes, files remain on disk and will be picked up on the next automatic cycle.                                                                                                                                     |
 | `CompressedFolder` (e.g. `compressed/`)                     | Intermediate folder for compressed output before files are moved to `uploadable/`.                                                                                                                                                                                     |
 | `UploadableFolder` (e.g. `uploadable/`)                     | Compressed images ready for upload. If the network or API is down, this folder will grow until connectivity is restored.                                                                                                                                               |
-| `CompressionFailedFolder` (e.g. `compression-failed/`)      | Images where compression failed after the initial attempt. A dedicated retry service periodically moves a limited number of files back to `incoming/` while auto-processing is enabled.                                                                                |
-| `UploadFailedFolder` (e.g. `upload-failed/`)                | Images that failed S3 upload after retries. `UploadRetryBackgroundService` periodically moves eligible files back to `uploadable/` for retry (with per-file attempt limits and cooldown).                                                                              |
-| `UploadStagingFailedFolder` (e.g. `upload-staging-failed/`) | Optional separate folder for failures that occur when moving files into the upload folder (e.g. compressed → uploadable); falls back to `UploadFailedFolder` if not configured. When configured, `UploadStagingRetryBackgroundService` retries files from this folder. |
+| `CompressionFailedFolder` (e.g. `compression_failed/`)      | Images where compression failed after the initial attempt. A dedicated retry service periodically moves a limited number of files back to `incoming/` while auto-processing is enabled.                                                                                |
+| `UploadFailedFolder` (e.g. `upload_failed/`)                 | Images that failed S3 upload after retries. `UploadRetryBackgroundService` periodically moves eligible files back to `uploadable/` for retry (with per-file attempt limits and cooldown).                                                                              |
+| `UploadStagingFailedFolder` (e.g. `upload_staging_failed/`)   | Optional separate folder for failures that occur when moving files into the upload folder (e.g. compressed → uploadable); falls back to `UploadFailedFolder` if not configured. When configured, `UploadStagingRetryBackgroundService` retries files from this folder. |
 
 
 These folder names are configured in the `ImageDealer` section of `appsettings*.json` via `IncomingFolder`, `CompressingFolder`, `CompressedFolder`, `UploadableFolder`, `CompressionFailedFolder`, `UploadFailedFolder`, and `UploadStagingFailedFolder`.
@@ -176,47 +176,57 @@ These folder names are configured in the `ImageDealer` section of `appsettings*.
 Product image update requests are also persisted as JSON files in `BasePath`:
 
 
-| File (relative to `BasePath`)                                                | Description                                                                                                                                                                                                                                                                                 |
-| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PendingProductUpdatesFileName` (e.g. `pending-product-updates.json`)        | Set of S3 keys that are queued for product image updates but not yet confirmed by the API.                                                                                                                                                                                                  |
-| `FailedProductUpdatesFileName` (e.g. `failed-product-updates.json`)          | S3 keys that failed batch updates but are still eligible for retry.                                                                                                                                                                                                                         |
-| `ProductUpdateAttemptsFileName` (e.g. `product-update-attempts.json`)        | Tracks how many lifetime attempts have been made per S3 key, used to decide when to stop retrying.                                                                                                                                                                                          |
-| `DeadLetterProductUpdatesFileName` (e.g. `dead-letter-product-updates.json`) | Keys that have exceeded the configured lifetime attempt limit or failed with non-retryable validation errors. Format: `{ "key": "2025-03-06T10:00:00Z" }` (key → when added). After `ProductUpdateDeadLetterCooldownSeconds`, `DeadLetterRetryBackgroundService` moves them back for retry. |
+| File (config key)                                                            | Default filename                      | Description                                                                                                                                                                                                                                                                                 |
+| ---------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PendingProductUpdatesFileName`                                               | `pending-product-updates.json`        | Set of S3 keys queued for product image updates but not yet confirmed by the API.                                                                                                                                                                                                           |
+| `FailedProductUpdatesFileName`                                                | `failed-product-updates.json`         | S3 keys that failed batch updates but are still eligible for retry.                                                                                                                                                                                                                         |
+| `ProductUpdateAttemptsFileName`                                               | `product-update-attempts.json`        | Tracks lifetime attempt counts per S3 key; used to decide when to stop retrying.                                                                                                                                                                                                            |
+| `DeadLetterProductUpdatesFileName`                                           | `dead-letter-product-updates.json`    | Keys that exceeded the lifetime attempt limit or failed with non-retryable validation errors. Format: `{ "key": "iso-timestamp" }`. After `ProductUpdateDeadLetterCooldownSeconds`, `DeadLetterRetryBackgroundService` moves them back for retry.                                            |
 
 
 The `BatchedProductImageUpdateService` is responsible for keeping these files in sync with in-memory queues and for resuming work after restarts.
 
+#### JSON File Corruption Resilience
+
+All product update and retry metadata JSON files are read and written through a shared `JsonFileHelper` that provides:
+
+- **Encoding fallback**: When a file cannot be parsed as UTF-8 (e.g. it was saved as UTF-16 by another tool), the helper tries UTF-16 LE and UTF-16 BE before failing. BOM (byte order mark) is stripped when present.
+- **Atomic writes**: Writes go to a temporary file first, then are moved atomically to the target path. If the service crashes mid-write, the original file remains intact.
+- **Repair on corruption**: If a product update JSON file (pending, failed, dead-letter, attempts) is corrupted or invalid, the helper logs a warning, moves the corrupt file to a timestamped backup (e.g. `failed-product-updates.json.corrupt.20250310120000`), and resets the file to empty (`[]` or `{}`). The service continues without crashing.
+
+This guards against the `'0x00' is an invalid start of a value` and similar JSON parse errors that can occur when files are corrupted, saved with the wrong encoding, or truncated by a crash.
+
 #### Compression Retry Metadata
 
 
-| File                                                                 | Description                                                                                                                                                                                                                                     |
-| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `CompressionRetryMetadataFileName` (e.g. `compression-retries.json`) | Tracks per-file attempt counts and last retry timestamp. After a file hits the max attempt limit, it enters a cooldown period (`CompressionRetryCooldownSeconds`). When the cooldown expires, attempts are reset and the file is retried again. |
+| Config key                         | Default filename            | Description                                                                                                                                                                                                                                     |
+| ---------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CompressionRetryMetadataFileName`  | `compression-retries.json`  | Tracks per-file attempt counts and last retry timestamp. After a file hits the max attempt limit, it enters a cooldown period (`CompressionRetryCooldownSeconds`). When the cooldown expires, attempts are reset and the file is retried again. |
 
 
-This metadata is maintained by `CompressionRetryBackgroundService`.
+This metadata is maintained by `CompressionRetryBackgroundService`. It uses the same JSON corruption resilience (atomic writes, encoding fallback) as the product update files.
 
 #### Upload Retry Metadata
 
 
-| File                                                       | Description                                                                                                                                                                                                                                |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `UploadRetryMetadataFileName` (e.g. `upload-retries.json`) | Tracks per-file attempt counts and last retry timestamp. After a file hits the max attempt limit, it enters a cooldown period (`UploadRetryCooldownSeconds`). When the cooldown expires, attempts are reset and the file is retried again. |
+| Config key                    | Default filename         | Description                                                                                                                                                                                                                                |
+| ----------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `UploadRetryMetadataFileName` | `upload-retries.json`    | Tracks per-file attempt counts and last retry timestamp. After a file hits the max attempt limit, it enters a cooldown period (`UploadRetryCooldownSeconds`). When the cooldown expires, attempts are reset and the file is retried again. |
 
 
-This metadata is maintained by `UploadRetryBackgroundService`.
+This metadata is maintained by `UploadRetryBackgroundService`. It uses the same JSON corruption resilience (atomic writes, encoding fallback) as the product update files.
 
 ### What Happens When the Network Is Down?
 
 When S3 or the ImageDealer API cannot be reached (for example because the vision computer temporarily loses internet access), the system behaves as follows:
 
 - **Compression continues locally**:
-  - New images still flow from `incoming/` → `compressing/` → `uploadable/` as long as auto-processing is enabled.
+  - New images still flow from `incoming/` → `compressing/` → `compressed/` → `uploadable/` as long as auto-processing is enabled.
   - Compression work does not depend on external network calls.
 - **Uploads back off and persist state**:
   - Upload attempts use `MaxRetryAttempts` and `UploadRetryDelayMs` from the `ImageDealer` configuration.
   - While the network is down, compressed files accumulate in `uploadable/`.
-  - When S3 upload attempts are exhausted for a given file, it is moved to `upload-failed/`. `UploadRetryBackgroundService` periodically retries these files by moving them back to `uploadable/`. Files that hit the per-file attempt limit enter a cooldown; after `UploadRetryCooldownSeconds`, they are retried again. (Failures when moving files into the upload folder go to `upload-staging-failed/` when configured; `UploadStagingRetryBackgroundService` handles those.)
+  - When S3 upload attempts are exhausted for a given file, it is moved to `upload_failed/`. `UploadRetryBackgroundService` periodically retries these files by moving them back to `uploadable/`. Files that hit the per-file attempt limit enter a cooldown; after `UploadRetryCooldownSeconds`, they are retried again. (Failures when moving files into the upload folder go to `upload_staging_failed/` when configured; `UploadStagingRetryBackgroundService` handles those.)
 - **Product updates wait for connectivity**:
   - `BatchedProductImageUpdateService` checks `INetworkHealthService` and will skip and wait if `NetworkOnline` is false, avoiding unnecessary calls when the backend is unreachable.
   - S3 keys scheduled for product updates are written to the pending JSON file. Failed batches are moved into the failed JSON file and retried with exponential backoff based on `ProductUpdateRetryBaseDelayMs` and `ProductUpdateMaxRetries`.
@@ -224,7 +234,7 @@ When S3 or the ImageDealer API cannot be reached (for example because the vision
 
 Throughout this process, the `NamedPipeServer` exposes:
 
-- The current counts of files in each folder (`Incoming`, `Processing`, `Uploadable`, `CompressionFailed`, `UploadFailed`, `UploadStagingFailed`).
+- The current counts of files in each folder (`Incoming`, `Compressing`, `Uploadable`, `CompressionFailed`, `UploadFailed`, `UploadStagingFailed`).
 - The current sets of `PendingProductUpdateKeys`, `FailedProductUpdateKeys`, and `DeadLetterProductUpdateKeys`.
 - The `NetworkOnline` flag and consecutive failure counters for the retry services.
 
@@ -236,8 +246,8 @@ On service startup (including after a crash or machine reboot), the following re
 
 - **Image pipeline**:
   - Any files present in `incoming/`, `compressing/`, and `uploadable/` remain on disk and are picked up by the normal auto-processing loop. No special migration logic is required; the pipeline is inherently durable because it is folder-based.
-  - `CompressionRetryBackgroundService` periodically scans `compression-failed/` and moves a limited batch of files back to `incoming/`, respecting per-file attempt limits. After max attempts, files enter a cooldown (`CompressionRetryCooldownSeconds`); when it expires, attempts reset and retries resume.
-  - `UploadRetryBackgroundService` periodically scans `upload-failed/` (S3 upload failures) and moves a limited batch back to `uploadable/`, with per-file attempt limits and cooldown-based reset. `UploadStagingRetryBackgroundService` runs only when `UploadStagingFailedFolder` is configured; it retries files that failed to be moved into the upload folder (staging failures), with no per-file limits.
+  - `CompressionRetryBackgroundService` periodically scans `compression_failed/` and moves a limited batch of files back to `incoming/`, respecting per-file attempt limits. After max attempts, files enter a cooldown (`CompressionRetryCooldownSeconds`); when it expires, attempts reset and retries resume.
+  - `UploadRetryBackgroundService` periodically scans `upload_failed/` (S3 upload failures) and moves a limited batch back to `uploadable/`, with per-file attempt limits and cooldown-based reset. `UploadStagingRetryBackgroundService` runs only when `UploadStagingFailedFolder` is configured; it retries files that failed to be moved into the upload folder (staging failures), with no per-file limits.
 - **Product image updates**:
   - `BatchedProductImageUpdateService` reloads `PendingProductUpdatesFileName` and `FailedProductUpdatesFileName` at startup and re-enqueues all keys into its in-memory channel, deduplicating as needed.
   - As batches succeed, keys are removed from both pending and failed JSON files, and their lifetime attempt counters in `ProductUpdateAttemptsFileName` are reset.
@@ -377,13 +387,16 @@ C:\TriVision\ImageDealer\
 ├── keycloak_secrets.txt
 ├── Service\              <-- ImageDealer Windows Service
 ├── UI\                   <-- ImageDealerUI (optional)
-└── Images\
+└── Images\               <-- BasePath
     ├── incoming\               <-- IncomingFolder
-    ├── compressing\             <-- CompressingFolder
+    ├── compressing\            <-- CompressingFolder
+    ├── compressed\             <-- CompressedFolder
     ├── uploadable\             <-- UploadableFolder
-    ├── compression-failed\     <-- CompressionFailedFolder
-    ├── upload-failed\          <-- UploadFailedFolder
-    └── upload-staging-failed\  <-- UploadStagingFailedFolder (optional)
-    (JSON metadata files such as pending/failed/dead-letter/product-update-attempts/compression-retries/upload-retries live alongside these folders under BasePath)
+    ├── compression_failed\     <-- CompressionFailedFolder
+    ├── upload_failed\           <-- UploadFailedFolder
+    └── upload_staging_failed\   <-- UploadStagingFailedFolder (optional)
+    (JSON metadata: pending-product-updates.json, failed-product-updates.json,
+     product-update-attempts.json, dead-letter-product-updates.json,
+     compression-retries.json, upload-retries.json)
 ```
 

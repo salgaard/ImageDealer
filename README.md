@@ -75,16 +75,19 @@ The **Shared** library is published as a NuGet package (`ImageDealer-Shared-Libr
 
 ```
 C:\TriVision\ImageDealer\
-├── Images\
-│   ├── incoming/              # Raw images from inspection in any format
-│   ├── compressing/           # Images currently being compressed
-│   ├── compressed/            # Finished compressed files (intermediate)
-│   ├── uploadable/            # Files ready for S3 upload
-│   ├── compression_failed/    # Images where compression failed and are eligible for retry
-│   ├── upload_failed/         # Images where upload to S3 failed after retries
-│   └── upload_staging_failed/ # Optional separate folder for failures during upload staging
-├── Service\           # ImageDealer Windows Service
-└── UI\                # ImageDealerUI WPF Application (optional)
+├── Images\                    # BasePath (default)
+│   ├── incoming/               # Raw images from inspection (IncomingFolder)
+│   ├── compressing/           # Images currently being compressed (CompressingFolder)
+│   ├── compressed/            # Intermediate compressed files (CompressedFolder)
+│   ├── uploadable/            # Files ready for S3 upload (UploadableFolder)
+│   ├── compression_failed/    # Compression failures, eligible for retry (CompressionFailedFolder)
+│   ├── upload_failed/         # S3 upload failures after retries (UploadFailedFolder)
+│   └── upload_staging_failed/ # Staging failures when configured (UploadStagingFailedFolder)
+│   # JSON metadata: pending-product-updates.json, failed-product-updates.json,
+│   # product-update-attempts.json, dead-letter-product-updates.json,
+│   # compression-retries.json, upload-retries.json
+├── Service\                    # ImageDealer Windows Service
+└── UI\                         # ImageDealerUI WPF Application (optional)
 ```
 
 ### Background Services
@@ -112,8 +115,8 @@ The system is built to run on a customer vision computer that may intermittently
   - New images continue to flow through `incoming/` → `compressing/` → `compressed/`/`uploadable/` as long as auto-processing is enabled.
   - All work at this stage is local and does not depend on the cloud.
 - **Uploads and product updates back off but do not lose work**:
-  - Uploads from `uploadable/` use bounded retry policies. While offline, files simply accumulate in `uploadable/` and, if retries are exhausted, are moved to dedicated failure folders (e.g. `upload-failed/`, `upload-staging-failed/`) for investigation.
-  - Product image updates are buffered to JSON files under the configured `BasePath` (for example, `pending-product-updates.json`, `failed-product-updates.json`, and `dead-letter-product-updates.json`) and retried with exponential backoff once connectivity returns.
+  - Uploads from `uploadable/` use bounded retry policies. While offline, files simply accumulate in `uploadable/` and, if retries are exhausted, are moved to dedicated failure folders (e.g. `upload_failed/`, `upload_staging_failed/`) for investigation.
+  - Product image updates are buffered to JSON files under the configured `BasePath` (e.g. `pending-product-updates.json`, `failed-product-updates.json`, `product-update-attempts.json`, `dead-letter-product-updates.json`; retry metadata: `compression-retries.json`, `upload-retries.json`) and retried with exponential backoff once connectivity returns. All JSON files use atomic writes and encoding fallback to guard against corruption from crashes or encoding mismatches (e.g. UTF-16).
 - **Recovery after crash or reboot**:
   - On service startup, existing files in the image folders and the product update JSON files are reloaded and re-enqueued so that previously pending or failed work resumes automatically.
 
@@ -207,7 +210,7 @@ To test the full pipeline without a real inspection program, enable auto-feed in
 "DevTools": {
   "AutoFeed": { "Enabled": true },
   "Benchmark": {
-    "TestImagesPath": "C:\\ImageDealerImages\\incoming_saved",
+    "TestImagesPath": "C:\\TriVision\\ImageDealer\\Images\\incoming_saved",
     "TestIntervalSeconds": 0.5,
     "BatchSize": 3
   }
@@ -289,7 +292,7 @@ Configuration is split across environment-specific files:
 | `CompressedFolder` | Folder for intermediate compressed files (before upload) | `compressed` |
 | `UploadableFolder` | Folder for compressed files ready to upload to S3 | `uploadable` |
 | `CompressionFailedFolder` | Folder for images where compression failed and will be retried | `compression_failed` |
-| `UploadFailedFolder` | Folder for images where upload to S3 failed after retries | `upload_failed` |
+| `UploadFailedFolder` | Folder for images where S3 upload failed after retries | `upload_failed` |
 | `UploadStagingFailedFolder` | Folder for failures during upload staging (falls back to `UploadFailedFolder` if empty) | `upload_staging_failed` |
 | `CompressionQuality` | JPEG quality (0–100) | `70` |
 | `TransparencyBackground` | RGB background for transparent images | `[255, 255, 255]` |
@@ -361,6 +364,7 @@ For benchmarks and performance logging, run `ImageDealer.exe --benchmark-compres
 ## Technical Challenges
 
 - Stable offline operation and network interruption handling
+- JSON file corruption resilience: encoding fallback (UTF-8, UTF-16), atomic writes, and automatic repair when metadata files are corrupted
 - Controlled resource consumption to avoid impacting critical vision processes (process runs at `BelowNormal` priority)
 - Managing limited local storage capacity
 - Cost optimization for millions of images

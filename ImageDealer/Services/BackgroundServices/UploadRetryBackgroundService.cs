@@ -5,7 +5,9 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using ImageDealer.Helpers;
 using ImageDealer.Models;
+using ImageDealer.Services;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -24,6 +26,7 @@ public sealed class UploadRetryBackgroundService : BackgroundService
 
     private readonly ImageDealerConfiguration _options;
     private readonly IProcessingController _processingController;
+    private readonly IStatusUpdateNotifier _statusNotifier;
     private readonly ILogger<UploadRetryBackgroundService> _logger;
 
     private readonly string _metadataPath;
@@ -35,10 +38,12 @@ public sealed class UploadRetryBackgroundService : BackgroundService
     public UploadRetryBackgroundService(
         ImageDealerConfiguration options,
         IProcessingController processingController,
+        IStatusUpdateNotifier statusNotifier,
         ILogger<UploadRetryBackgroundService> logger)
     {
         _options = options;
         _processingController = processingController;
+        _statusNotifier = statusNotifier;
         _logger = logger;
         _metadataPath = Path.Combine(
             _options.BasePath,
@@ -189,6 +194,7 @@ public sealed class UploadRetryBackgroundService : BackgroundService
                 "Moved {Count} upload-failed files back to uploadable for retry",
                 moved);
             await SaveMetadataAsync(ct);
+            _statusNotifier.RequestStatusUpdateIfNeeded();
         }
     }
 
@@ -196,35 +202,40 @@ public sealed class UploadRetryBackgroundService : BackgroundService
     {
         try
         {
-            if (!File.Exists(_metadataPath))
-                return;
-
-            var json = await File.ReadAllTextAsync(_metadataPath, ct);
-            var raw = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json);
-            if (raw is not { Count: > 0 })
-                return;
-
-            var parsed = new Dictionary<string, RetryEntry>(StringComparer.OrdinalIgnoreCase);
-            foreach (var kvp in raw)
-            {
-                var el = kvp.Value;
-                if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var legacyAttempts))
+            var parsed = await JsonFileHelper.TryReadJsonAsync(
+                _metadataPath,
+                json =>
                 {
-                    parsed[kvp.Key] = new RetryEntry(legacyAttempts, DateTime.MinValue);
-                }
-                else if (el.ValueKind == JsonValueKind.Object)
-                {
-                    var attempts = el.TryGetProperty("attempts", out var a) ? a.GetInt32() : 0;
-                    var utc = DateTime.MinValue;
-                    if (el.TryGetProperty("lastRetryUtc", out var u))
+                    var raw = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json);
+                    if (raw is not { Count: > 0 })
+                        return new Dictionary<string, RetryEntry>(StringComparer.OrdinalIgnoreCase);
+
+                    var result = new Dictionary<string, RetryEntry>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var kvp in raw)
                     {
-                        var s = u.GetString();
-                        if (!string.IsNullOrEmpty(s) && DateTime.TryParse(s, null, System.Globalization.DateTimeStyles.RoundtripKind, out var dt))
-                            utc = dt;
+                        var el = kvp.Value;
+                        if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var legacyAttempts))
+                        {
+                            result[kvp.Key] = new RetryEntry(legacyAttempts, DateTime.MinValue);
+                        }
+                        else if (el.ValueKind == JsonValueKind.Object)
+                        {
+                            var attempts = el.TryGetProperty("attempts", out var a) ? a.GetInt32() : 0;
+                            var utc = DateTime.MinValue;
+                            if (el.TryGetProperty("lastRetryUtc", out var u))
+                            {
+                                var s = u.GetString();
+                                if (!string.IsNullOrEmpty(s) && DateTime.TryParse(s, null, System.Globalization.DateTimeStyles.RoundtripKind, out var dt))
+                                    utc = dt;
+                            }
+                            result[kvp.Key] = new RetryEntry(attempts, utc);
+                        }
                     }
-                    parsed[kvp.Key] = new RetryEntry(attempts, utc);
-                }
-            }
+                    return result;
+                },
+                () => new Dictionary<string, RetryEntry>(StringComparer.OrdinalIgnoreCase),
+                _logger,
+                ct);
 
             if (parsed.Count > 0)
             {
@@ -259,7 +270,7 @@ public sealed class UploadRetryBackgroundService : BackgroundService
                 WriteIndented = false
             };
             var json = JsonSerializer.Serialize(snapshot, options);
-            await File.WriteAllTextAsync(_metadataPath, json, ct);
+            await JsonFileHelper.WriteJsonAtomicAsync(_metadataPath, json, ct);
         }
         catch (Exception ex)
         {

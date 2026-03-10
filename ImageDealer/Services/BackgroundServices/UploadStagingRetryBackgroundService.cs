@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ImageDealer.Models;
+using ImageDealer.Services;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -23,6 +24,7 @@ public sealed class UploadStagingRetryBackgroundService : BackgroundService
 
     private readonly ImageDealerConfiguration _options;
     private readonly IProcessingController _processingController;
+    private readonly IStatusUpdateNotifier _statusNotifier;
     private readonly ILogger<UploadStagingRetryBackgroundService> _logger;
     private int _consecutiveFailures;
 
@@ -30,10 +32,12 @@ public sealed class UploadStagingRetryBackgroundService : BackgroundService
     public UploadStagingRetryBackgroundService(
         ImageDealerConfiguration options,
         IProcessingController processingController,
+        IStatusUpdateNotifier statusNotifier,
         ILogger<UploadStagingRetryBackgroundService> logger)
     {
         _options = options;
         _processingController = processingController;
+        _statusNotifier = statusNotifier;
         _logger = logger;
     }
 
@@ -148,6 +152,7 @@ public sealed class UploadStagingRetryBackgroundService : BackgroundService
             _logger.LogInformation(
                 "Moved {Count} upload-staging-failed files back to uploadable for retry",
                 moved);
+            _statusNotifier.RequestStatusUpdateIfNeeded();
         }
 
         await Task.CompletedTask;

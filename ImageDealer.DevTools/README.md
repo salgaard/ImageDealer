@@ -100,7 +100,7 @@ Uses `DevTools:Benchmark` (TestImagesPath, BatchSize, TestIntervalSeconds). The 
 
 ## Output
 
-Logs are written to `{BasePath}/logs/`:
+Logs are written to `{BasePath}/logs/` (e.g. `C:\TriVision\ImageDealer\Images\logs\` with default BasePath):
 
 - `compression.log` – Per-file compression timing and sizes
 - `upload.log` – Per-file upload timing

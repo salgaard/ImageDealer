@@ -30,7 +30,8 @@ public class BatchedProductImageUpdateServiceTests
         var updateService = new FakeProductImageUpdateService();
         var network = new FakeNetworkHealthService();
 
-        var service = new BatchedProductImageUpdateService(options, logger, keyStore, updateService, network);
+        var statusNotifier = new StatusUpdateNotifier();
+        var service = new BatchedProductImageUpdateService(options, logger, keyStore, updateService, network, statusNotifier);
         return (service, updateService, network, basePath, options);
     }
 
@@ -161,6 +162,42 @@ public class BatchedProductImageUpdateServiceTests
 
         Assert.Equal(2, keys.Count);
         Assert.Equal(new[] { "k1", "k2" }, keys);
+    }
+
+    [Fact]
+    public async Task StartupReload_WhenPendingAndFailedKeysOnDisk_ReEnqueuesAndProcesses()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var optionsOverride = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+        optionsOverride.ProductUpdateFlushIntervalMs = 10;
+        var (service, updateService, _, _, options) = CreateService(optionsOverride);
+
+        var pendingPath = Path.Combine(basePath, options.PendingProductUpdatesFileName);
+        var failedPath = Path.Combine(basePath, options.FailedProductUpdatesFileName);
+
+        Directory.CreateDirectory(basePath);
+        await File.WriteAllTextAsync(pendingPath, System.Text.Json.JsonSerializer.Serialize(new List<string> { "p1", "p2" }));
+        await File.WriteAllTextAsync(failedPath, System.Text.Json.JsonSerializer.Serialize(new List<string> { "f1" }));
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        _ = service.StartAsync(cts.Token);
+
+        for (int i = 0; i < 100; i++)
+        {
+            await Task.Delay(50, cts.Token);
+            if (updateService.Batches.Count > 0 && !File.Exists(pendingPath) && !File.Exists(failedPath))
+                break;
+        }
+
+        cts.Cancel();
+        try { await service.StopAsync(CancellationToken.None); }
+        catch (OperationCanceledException) { }
+
+        Assert.NotEmpty(updateService.Batches);
+        var allKeys = updateService.Batches.SelectMany(b => b).ToHashSet();
+        Assert.Contains("p1", allKeys);
+        Assert.Contains("p2", allKeys);
+        Assert.Contains("f1", allKeys);
     }
 
     [Fact]

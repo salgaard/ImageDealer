@@ -14,21 +14,24 @@ public class CompressionAndUploadRetryBackgroundServiceTests
     {
         var controller = new ProcessingControllerService();
         var logger = NullLogger<CompressionRetryBackgroundService>.Instance;
-        return new CompressionRetryBackgroundService(options, controller, logger);
+        var statusNotifier = new StatusUpdateNotifier();
+        return new CompressionRetryBackgroundService(options, controller, statusNotifier, logger);
     }
 
     private static UploadStagingRetryBackgroundService CreateUploadStagingService(ImageDealerConfiguration options)
     {
         var controller = new ProcessingControllerService();
         var logger = NullLogger<UploadStagingRetryBackgroundService>.Instance;
-        return new UploadStagingRetryBackgroundService(options, controller, logger);
+        var statusNotifier = new StatusUpdateNotifier();
+        return new UploadStagingRetryBackgroundService(options, controller, statusNotifier, logger);
     }
 
     private static UploadRetryBackgroundService CreateUploadRetryService(ImageDealerConfiguration options)
     {
         var controller = new ProcessingControllerService();
         var logger = NullLogger<UploadRetryBackgroundService>.Instance;
-        return new UploadRetryBackgroundService(options, controller, logger);
+        var statusNotifier = new StatusUpdateNotifier();
+        return new UploadRetryBackgroundService(options, controller, statusNotifier, logger);
     }
 
     [Fact]
@@ -149,6 +152,40 @@ public class CompressionAndUploadRetryBackgroundServiceTests
 
         Assert.False(File.Exists(img));
         Assert.True(File.Exists(Path.Combine(incomingPath, "cooldown.jpg")));
+    }
+
+    [Fact]
+    public async Task CompressionRetry_WhenMetadataCorrupted_LoadsEmptyAndStillRetriesFiles()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+
+        var failedPath = Path.Combine(basePath, options.CompressionFailedFolder);
+        var incomingPath = Path.Combine(basePath, options.IncomingFolder);
+
+        Directory.CreateDirectory(failedPath);
+        Directory.CreateDirectory(incomingPath);
+
+        var img = Path.Combine(failedPath, "corrupt-meta.jpg");
+        await File.WriteAllTextAsync(img, "x");
+
+        var metadataPath = Path.Combine(basePath, options.CompressionRetryMetadataFileName);
+        await File.WriteAllTextAsync(metadataPath, "corrupt {{{");
+
+        var service = CreateCompressionService(options);
+
+        var loadMethod = typeof(CompressionRetryBackgroundService)
+            .GetMethod("LoadMetadataAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(loadMethod);
+        await (Task)loadMethod.Invoke(service, new object[] { CancellationToken.None })!;
+
+        var retryMethod = typeof(CompressionRetryBackgroundService)
+            .GetMethod("RetryFailedCompressionFilesOnceAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(retryMethod);
+        await (Task)retryMethod.Invoke(service, new object[] { CancellationToken.None })!;
+
+        Assert.False(File.Exists(img));
+        Assert.True(File.Exists(Path.Combine(incomingPath, "corrupt-meta.jpg")));
     }
 
     [Fact]
@@ -292,6 +329,40 @@ public class CompressionAndUploadRetryBackgroundServiceTests
 
         Assert.True(File.Exists(img1));
         Assert.False(Directory.Exists(uploadablePath));
+    }
+
+    [Fact]
+    public async Task UploadRetry_WhenMetadataCorrupted_LoadsEmptyAndStillRetriesFiles()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+
+        var failedPath = Path.Combine(basePath, options.UploadFailedFolder);
+        var uploadablePath = Path.Combine(basePath, options.UploadableFolder);
+
+        Directory.CreateDirectory(failedPath);
+        Directory.CreateDirectory(uploadablePath);
+
+        var img = Path.Combine(failedPath, "corrupt-meta.jpg");
+        await File.WriteAllTextAsync(img, "x");
+
+        var metadataPath = Path.Combine(basePath, options.UploadRetryMetadataFileName);
+        await File.WriteAllTextAsync(metadataPath, "corrupt {{{");
+
+        var service = CreateUploadRetryService(options);
+
+        var loadMethod = typeof(UploadRetryBackgroundService)
+            .GetMethod("LoadMetadataAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(loadMethod);
+        await (Task)loadMethod.Invoke(service, new object[] { CancellationToken.None })!;
+
+        var retryMethod = typeof(UploadRetryBackgroundService)
+            .GetMethod("RetryFailedUploadFilesOnceAsync", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.NotNull(retryMethod);
+        await (Task)retryMethod.Invoke(service, new object[] { CancellationToken.None })!;
+
+        Assert.False(File.Exists(img));
+        Assert.True(File.Exists(Path.Combine(uploadablePath, "corrupt-meta.jpg")));
     }
 
     [Fact]

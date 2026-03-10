@@ -1,3 +1,4 @@
+using ImageDealer.Helpers;
 using ImageDealer.Models;
 using ImageDealer.Services.BackgroundServices;
 using Microsoft.Extensions.Logging;
@@ -110,16 +111,10 @@ public sealed class StatusBuilder : IStatusBuilder
 
     private string[] ReadProductUpdateKeys(string path)
     {
-        const int maxAttempts = 3;
-
-        for (int attempt = 1; attempt <= maxAttempts; attempt++)
-        {
-            try
+        return JsonFileHelper.TryReadJson(
+            path,
+            json =>
             {
-                if (!File.Exists(path))
-                    return Array.Empty<string>();
-
-                var json = File.ReadAllText(path);
                 using var doc = JsonDocument.Parse(json);
                 var root = doc.RootElement;
 
@@ -130,21 +125,9 @@ public sealed class StatusBuilder : IStatusBuilder
                            ?? Array.Empty<string>();
 
                 return Array.Empty<string>();
-            }
-            catch (IOException ex) when (attempt < maxAttempts)
-            {
-                _logger.LogDebug(ex,
-                    "Transient IO error reading product update keys from {Path} (attempt {Attempt})",
-                    path, attempt);
-                Thread.Sleep(10 * attempt);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Error reading product update keys from {Path}", path);
-                return Array.Empty<string>();
-            }
-        }
-
-        return Array.Empty<string>();
+            },
+            () => Array.Empty<string>(),
+            _logger,
+            repairWithContent: "[]");
     }
 }

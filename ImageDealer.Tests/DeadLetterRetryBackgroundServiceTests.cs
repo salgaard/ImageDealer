@@ -27,7 +27,8 @@ public class DeadLetterRetryBackgroundServiceTests
         IProcessingController controller)
     {
         var logger = NullLogger<DeadLetterRetryBackgroundService>.Instance;
-        return new DeadLetterRetryBackgroundService(options, keyStore, queue, controller, logger);
+        var statusNotifier = new StatusUpdateNotifier();
+        return new DeadLetterRetryBackgroundService(options, keyStore, queue, controller, statusNotifier, logger);
     }
 
     [Fact]

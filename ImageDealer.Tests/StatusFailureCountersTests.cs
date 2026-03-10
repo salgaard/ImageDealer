@@ -49,12 +49,13 @@ public class StatusFailureCountersTests
         var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
         var controller = new ProcessingControllerService();
 
+        var statusNotifier = new StatusUpdateNotifier();
         var compressionRetry = new CompressionRetryBackgroundService(
-            options, controller, NullLogger<CompressionRetryBackgroundService>.Instance);
+            options, controller, statusNotifier, NullLogger<CompressionRetryBackgroundService>.Instance);
         var uploadStagingRetry = new UploadStagingRetryBackgroundService(
-            options, controller, NullLogger<UploadStagingRetryBackgroundService>.Instance);
+            options, controller, statusNotifier, NullLogger<UploadStagingRetryBackgroundService>.Instance);
         var uploadRetry = new UploadRetryBackgroundService(
-            options, controller, NullLogger<UploadRetryBackgroundService>.Instance);
+            options, controller, statusNotifier, NullLogger<UploadRetryBackgroundService>.Instance);
         var productUpdate = CreateBatchedProductImageUpdateService(options);
 
         SetConsecutiveFailures(compressionRetry, 5);
@@ -88,8 +89,9 @@ public class StatusFailureCountersTests
         var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
         var controller = new ProcessingControllerService();
 
+        var statusNotifier = new StatusUpdateNotifier();
         var compressionRetry = new CompressionRetryBackgroundService(
-            options, controller, NullLogger<CompressionRetryBackgroundService>.Instance);
+            options, controller, statusNotifier, NullLogger<CompressionRetryBackgroundService>.Instance);
         SetConsecutiveFailures(compressionRetry, 2);
 
         var counters = new StatusFailureCounters(compressionRetry, null, null, null);
@@ -106,11 +108,13 @@ public class StatusFailureCountersTests
         var productUpdate = new FakeProductImageUpdateService();
         var networkHealth = new FakeNetworkHealthService();
         networkHealth.SetOnline(true);
+        var statusNotifier = new StatusUpdateNotifier();
         return new BatchedProductImageUpdateService(
             options,
             NullLogger<BatchedProductImageUpdateService>.Instance,
             keyStore,
             productUpdate,
-            networkHealth);
+            networkHealth,
+            statusNotifier);
     }
 }

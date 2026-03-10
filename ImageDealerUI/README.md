@@ -8,7 +8,7 @@ The UI runs on the same machine as the ImageDealer service -- whether that's a l
 
 ## Features
 
-- **Real-time Monitoring**: Live view of image folders (`Incoming`, `Processing`, `Uploadable`, `Compression Failed`, `Upload Failed`, `Upload Staging Failed`) and related product update status (pending/failed/dead-letter keys, basic network status)
+- **Real-time Monitoring**: Live view of image folders (`Incoming`, `Compressing`, `Uploadable`, `Failed (compression)`, `Failed (upload)`, `Failed (upload staging)`) and related product update status (pending/failed/dead-letter keys, network status)
 - **Auto-processing Control**: Start and stop automatic image processing via dedicated buttons
 - **Push Updates**: Receives live status pushes from the service without polling
 - **Manual Refresh**: On-demand status fetch
@@ -63,10 +63,10 @@ The UI is a standard desktop application (not a Windows Service).
 | **Incoming** | Files waiting to be processed (mapped from the service `IncomingFolder`) |
 | **Compressing** | Files currently being compressed (mapped from `CompressingFolder`) |
 | **Uploadable** | Compressed files ready for S3 upload (mapped from `UploadableFolder`) |
-| **Compression Failed** | Files in the service `CompressionFailedFolder` that are eligible for retry |
-| **Upload Failed** | Files in the service `UploadFailedFolder` where upload to S3 failed after retries |
-| **Upload Staging Failed** | Files in the service `UploadStagingFailedFolder` when configured, otherwise `UploadFailedFolder` |
-| **Product Update / JSON Data** | Counts and key lists for pending/failed/dead-letter product updates plus basic network status, derived from the JSON files maintained by the service |
+| **Failed (compression)** | Files in the service `CompressionFailedFolder` that are eligible for retry |
+| **Failed (upload)** | Files in the service `UploadFailedFolder` where S3 upload failed after retries |
+| **Failed (upload staging)** | Files in the service `UploadStagingFailedFolder` when configured, otherwise `UploadFailedFolder` |
+| **Product Update / JSON Data** | Counts and key lists for pending/failed/dead-letter product updates plus network status, derived from `pending-product-updates.json`, `failed-product-updates.json`, `dead-letter-product-updates.json`, etc. |
 
 The Start/Stop Auto buttons toggle based on the current `AutoEnabled` state reported by the service.
 
