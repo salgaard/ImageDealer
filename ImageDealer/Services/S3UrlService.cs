@@ -51,7 +51,7 @@ namespace ImageDealer.Services
         /// </summary>
         public async Task<OperationResult<S3PresignedPost>> GetPresignedPostResultAsync(CancellationToken cancellationToken)
         {
-            if (!_networkHealth.IsOnline)
+            if (!_networkHealth.IsApiReachable)
             {
                 if (!_loggedOfflineForCurrentPeriod)
                 {
@@ -78,18 +78,36 @@ namespace ImageDealer.Services
                 if (IsCacheValid())
                     return OperationResult<S3PresignedPost>.Success(_cachedPresignedPost!);
 
-                var response = await _httpClient.GetAsync("get-upload-url", cancellationToken);
+                using var response = await _httpClient.GetAsync("get-upload-url", cancellationToken);
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    _logger.LogError("Failed to get presigned URL: {StatusCode}", response.StatusCode);
+                    ErrorResponse? error = null;
+                    try
+                    {
+                        error = await response.Content.ReadFromJsonAsync<ErrorResponse>(
+                            SharedJsonSerializerContext.Default.ErrorResponse,
+                            cancellationToken);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogDebug(ex, "Could not deserialize error response body; using fallback message");
+                    }
+
                     var statusCode = (int)response.StatusCode;
                     var isClientError = statusCode is >= 400 and < 500;
-                    var errorCode = isClientError ? "ClientError" : "ServerError";
+                    var errorCode = !string.IsNullOrWhiteSpace(error?.ErrorCode)
+                        ? error.ErrorCode
+                        : (isClientError ? "ClientError" : "ServerError");
+                    var errorMessage = !string.IsNullOrWhiteSpace(error?.Message)
+                        ? error.Message
+                        : $"Failed to get presigned URL: {response.StatusCode}";
+
+                    _logger.LogError("Failed to get presigned URL: {StatusCode} - {Message} TraceId: {TraceId}", response.StatusCode, errorMessage, error?.TraceId);
 
                     return OperationResult<S3PresignedPost>.Failure(
                         errorCode,
-                        $"Failed to get presigned URL: {response.StatusCode}",
+                        errorMessage,
                         response.StatusCode);
                 }
 

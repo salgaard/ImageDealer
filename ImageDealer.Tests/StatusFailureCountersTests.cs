@@ -107,7 +107,7 @@ public class StatusFailureCountersTests
         var keyStore = new ProductUpdateKeyStore(options, NullLogger<ProductUpdateKeyStore>.Instance);
         var productUpdate = new FakeProductImageUpdateService();
         var networkHealth = new FakeNetworkHealthService();
-        networkHealth.SetOnline(true);
+        networkHealth.SetApiReachable(true);
         var statusNotifier = new StatusUpdateNotifier();
         return new BatchedProductImageUpdateService(
             options,

@@ -13,8 +13,8 @@ namespace ImageDealer.Services.BackgroundServices;
 /// </summary>
 public interface INetworkHealthService
 {
-    /// <summary>True when the network health probe has succeeded within the configured threshold.</summary>
-    bool IsOnline { get; }
+    /// <summary>True when the API health probe has succeeded within the configured threshold.</summary>
+    bool IsApiReachable { get; }
 
     /// <summary>UTC timestamp of the last health probe.</summary>
     DateTimeOffset? LastCheckUtc { get; }
@@ -31,7 +31,7 @@ public sealed class NetworkHealthService : BackgroundService, INetworkHealthServ
     private readonly ImageDealerConfiguration _options;
     private readonly ILogger<NetworkHealthService> _logger;
 
-    private volatile bool _isOnline = false;
+    private volatile bool _apiReachable = false;
     private DateTimeOffset? _lastCheckUtc;
     private int _consecutiveFailures;
 
@@ -49,7 +49,7 @@ public sealed class NetworkHealthService : BackgroundService, INetworkHealthServ
         _logger = logger;
     }
 
-    public bool IsOnline => _isOnline;
+    public bool IsApiReachable => _apiReachable;
 
     public DateTimeOffset? LastCheckUtc => _lastCheckUtc;
 
@@ -95,13 +95,13 @@ public sealed class NetworkHealthService : BackgroundService, INetworkHealthServ
     /// <summary>Returns when the network is considered online, or throws if cancelled.</summary>
     public Task WaitForOnlineAsync(CancellationToken cancellationToken)
     {
-        if (IsOnline)
+        if (IsApiReachable)
             return Task.CompletedTask;
 
         TaskCompletionSource<bool> tcs;
         lock (_stateLock)
         {
-            if (IsOnline)
+            if (IsApiReachable)
                 return Task.CompletedTask;
 
             tcs = _onlineTcs;
@@ -141,15 +141,15 @@ public sealed class NetworkHealthService : BackgroundService, INetworkHealthServ
 
         if (success)
         {
-            if (!_isOnline || _consecutiveFailures > 0)
+            if (!_apiReachable || _consecutiveFailures > 0)
             {
                 _logger.LogInformation(
-                    "Network health check succeeded after {Failures} failures — marking ONLINE",
+                    "API health check succeeded after {Failures} failures — marking API reachable",
                     _consecutiveFailures);
             }
 
             _consecutiveFailures = 0;
-            SetOnline(true);
+            SetApiReachable(true);
         }
         else
         {
@@ -159,29 +159,29 @@ public sealed class NetworkHealthService : BackgroundService, INetworkHealthServ
                 ? _options.NetworkHealthFailureThreshold
                 : 3;
 
-            if (_consecutiveFailures >= threshold && _isOnline)
+            if (_consecutiveFailures >= threshold && _apiReachable)
             {
                 _logger.LogWarning(
-                    "Network health check failed {Failures} times — marking OFFLINE",
+                    "API health check failed {Failures} times — marking API unreachable",
                     _consecutiveFailures);
-                SetOnline(false);
+                SetApiReachable(false);
             }
         }
     }
 
     /// <summary>
-    /// Updates the online state and completes or resets the WaitForOnline task completion source.
+    /// Updates the API reachable state and completes or resets the WaitForOnline task completion source.
     /// </summary>
-    private void SetOnline(bool online)
+    private void SetApiReachable(bool reachable)
     {
-        if (_isOnline == online)
+        if (_apiReachable == reachable)
             return;
 
-        _isOnline = online;
+        _apiReachable = reachable;
 
         lock (_stateLock)
         {
-            if (online)
+            if (reachable)
             {
                 _onlineTcs.TrySetResult(true);
                 _onlineTcs = CreateOnlineTcs();

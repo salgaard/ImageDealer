@@ -15,7 +15,7 @@ namespace Shared.Contracts.Responses
 
         public FolderGroup Folders { get; set; } = new();
 
-        public bool NetworkOnline { get; set; }
+        public bool ApiReachable { get; set; }
         public DateTimeOffset? LastNetworkCheckUtc { get; set; }
 
         public string[] PendingProductUpdateKeys { get; set; } = Array.Empty<string>();

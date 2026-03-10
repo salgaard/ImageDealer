@@ -14,7 +14,7 @@ public class S3UrlServiceTests
 {
     private sealed class FakeNetworkHealthService : INetworkHealthService
     {
-        public bool IsOnline { get; set; } = true;
+        public bool IsApiReachable { get; set; } = true;
         public DateTimeOffset? LastCheckUtc => DateTimeOffset.UtcNow;
         public Task WaitForOnlineAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
@@ -44,7 +44,7 @@ public class S3UrlServiceTests
     [Fact]
     public async Task GetPresignedPostResultAsync_NetworkOffline_ReturnsFailure()
     {
-        var network = new FakeNetworkHealthService { IsOnline = false };
+        var network = new FakeNetworkHealthService { IsApiReachable = false };
         var service = CreateService(network);
 
         var result = await service.GetPresignedPostResultAsync(CancellationToken.None);
@@ -64,7 +64,7 @@ public class S3UrlServiceTests
             ExpiresAtUtc = expiresAt
         };
 
-        var network = new FakeNetworkHealthService { IsOnline = true };
+        var network = new FakeNetworkHealthService { IsApiReachable = true };
         var service = CreateService(network, _ =>
         {
             var json = JsonSerializer.Serialize(presigned, SharedJsonSerializerContext.Default.S3PresignedPost);
@@ -84,7 +84,7 @@ public class S3UrlServiceTests
     [Fact]
     public async Task GetPresignedPostResultAsync_HttpError_ReturnsFailure()
     {
-        var network = new FakeNetworkHealthService { IsOnline = true };
+        var network = new FakeNetworkHealthService { IsApiReachable = true };
         var service = CreateService(network, _ => new HttpResponseMessage(HttpStatusCode.InternalServerError));
 
         var result = await service.GetPresignedPostResultAsync(CancellationToken.None);
@@ -96,13 +96,33 @@ public class S3UrlServiceTests
     [Fact]
     public async Task GetPresignedPostResultAsync_ClientError_ReturnsFailure()
     {
-        var network = new FakeNetworkHealthService { IsOnline = true };
+        var network = new FakeNetworkHealthService { IsApiReachable = true };
         var service = CreateService(network, _ => new HttpResponseMessage(HttpStatusCode.BadRequest));
 
         var result = await service.GetPresignedPostResultAsync(CancellationToken.None);
 
         Assert.False(result.IsSuccess);
         Assert.Equal("ClientError", result.ErrorCode);
+    }
+
+    [Fact]
+    public async Task GetPresignedPostResultAsync_ErrorResponseBody_SurfacesApiMessage()
+    {
+        var error = new ErrorResponse { Message = "Missing Hasura claims", ErrorCode = "Unauthorized" };
+        var body = JsonSerializer.Serialize(error, SharedJsonSerializerContext.Default.ErrorResponse);
+
+        var network = new FakeNetworkHealthService { IsApiReachable = true };
+        var service = CreateService(network, _ =>
+            new HttpResponseMessage(HttpStatusCode.Unauthorized)
+            {
+                Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json")
+            });
+
+        var result = await service.GetPresignedPostResultAsync(CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("Unauthorized", result.ErrorCode);
+        Assert.Equal("Missing Hasura claims", result.ErrorMessage);
     }
 
     [Fact]
@@ -117,7 +137,7 @@ public class S3UrlServiceTests
         };
 
         var fetchCount = 0;
-        var network = new FakeNetworkHealthService { IsOnline = true };
+        var network = new FakeNetworkHealthService { IsApiReachable = true };
         var service = CreateService(network, _ =>
         {
             fetchCount++;

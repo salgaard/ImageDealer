@@ -16,7 +16,7 @@ public class S3UploadServiceTests
 {
     private sealed class FakeNetworkHealthService : INetworkHealthService
     {
-        public bool IsOnline { get; set; } = true;
+        public bool IsApiReachable { get; set; } = true;
         public DateTimeOffset? LastCheckUtc => DateTimeOffset.UtcNow;
         public Task WaitForOnlineAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
@@ -56,7 +56,7 @@ public class S3UploadServiceTests
     [Fact]
     public async Task UploadImageAsync_NetworkOffline_FastFailsWithNetworkUnavailable()
     {
-        var network = new FakeNetworkHealthService { IsOnline = false };
+        var network = new FakeNetworkHealthService { IsApiReachable = false };
         var urlService = new FakeS3UrlService();
         var service = CreateService(network, urlService);
 
@@ -69,7 +69,7 @@ public class S3UploadServiceTests
     [Fact]
     public async Task UploadImageAsync_PresignedClientError_MapsToPresignedUrlError()
     {
-        var network = new FakeNetworkHealthService { IsOnline = true };
+        var network = new FakeNetworkHealthService { IsApiReachable = true };
         var urlService = new FakeS3UrlService
         {
             Result = OperationResult<S3PresignedPost>.Failure(
@@ -89,7 +89,7 @@ public class S3UploadServiceTests
     [Fact]
     public async Task UploadImageAsync_PresignedServerError_TreatedAsNetworkUnavailable()
     {
-        var network = new FakeNetworkHealthService { IsOnline = true };
+        var network = new FakeNetworkHealthService { IsApiReachable = true };
         var urlService = new FakeS3UrlService
         {
             Result = OperationResult<S3PresignedPost>.Failure(
@@ -109,7 +109,7 @@ public class S3UploadServiceTests
     [Fact]
     public async Task UploadImageAsync_FileMissing_ReturnsFileNotFound()
     {
-        var network = new FakeNetworkHealthService { IsOnline = true };
+        var network = new FakeNetworkHealthService { IsApiReachable = true };
         var presigned = new S3PresignedPost
         {
             Url = "http://localhost/upload",
@@ -136,7 +136,7 @@ public class S3UploadServiceTests
         var tempFile = Path.GetTempFileName();
         File.WriteAllText(tempFile, "data");
 
-        var network = new FakeNetworkHealthService { IsOnline = true };
+        var network = new FakeNetworkHealthService { IsApiReachable = true };
         var presigned = new S3PresignedPost
         {
             Url = "http://localhost/upload",
@@ -169,7 +169,7 @@ public class S3UploadServiceTests
         var tempFile = Path.GetTempFileName();
         File.WriteAllText(tempFile, "data");
 
-        var network = new FakeNetworkHealthService { IsOnline = true };
+        var network = new FakeNetworkHealthService { IsApiReachable = true };
         var presigned = new S3PresignedPost
         {
             Url = "http://localhost/upload",

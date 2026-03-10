@@ -48,6 +48,12 @@ namespace ImageDealer.Services
             List<string> s3Keys,
             CancellationToken cancellationToken)
         {
+            if (s3Keys == null || s3Keys.Count == 0)
+            {
+                _logger.LogWarning("UpdateProductImagesBatchAsyncResult called with no images");
+                return OperationResult<UpdateProductImagesResponse>.Failure("Validation", "No images provided");
+            }
+
             try
             {
                 var request = new UpdateProductImagesRequest
@@ -55,7 +61,7 @@ namespace ImageDealer.Services
                     Images = s3Keys
                 };
 
-                var response = await _httpClient.PostAsJsonAsync(
+                using var response = await _httpClient.PostAsJsonAsync(
                     "update-products",
                     request,
                     SharedJsonSerializerContext.Default.UpdateProductImagesRequest,
@@ -63,22 +69,50 @@ namespace ImageDealer.Services
 
                 if (!response.IsSuccessStatusCode)
                 {
+                    var statusCode = (int)response.StatusCode;
+
+                    // 422 returns UpdateProductImagesResponse (no products matched), not ErrorResponse
+                    if (statusCode == 422)
+                    {
+                        var unprocessableResult = await response.Content.ReadFromJsonAsync(
+                            SharedJsonSerializerContext.Default.UpdateProductImagesResponse,
+                            cancellationToken);
+
+                        var message = !string.IsNullOrWhiteSpace(unprocessableResult?.Message)
+                            ? unprocessableResult.Message
+                            : string.Join(", ", unprocessableResult?.Errors ?? new List<string>());
+                        if (string.IsNullOrWhiteSpace(message))
+                            message = $"HTTP {statusCode}";
+
+                        _logger.LogError(
+                            "Failed to update product images: {StatusCode} - {Message}. Errors: {Errors}",
+                            response.StatusCode,
+                            message,
+                            string.Join(", ", unprocessableResult?.Errors ?? new List<string>()));
+
+                        return OperationResult<UpdateProductImagesResponse>.Failure(
+                            "Validation",
+                            message,
+                            response.StatusCode);
+                    }
+
                     var error = await response.Content.ReadFromJsonAsync(
                         SharedJsonSerializerContext.Default.ErrorResponse,
                         cancellationToken);
 
                     _logger.LogError(
-                        "Failed to update product images: {StatusCode} - {Message}",
+                        "Failed to update product images: {StatusCode} - {Message} TraceId: {TraceId}",
                         response.StatusCode,
-                        error?.Message ?? "Unknown error");
+                        error?.Message ?? "Unknown error",
+                        error?.TraceId);
 
                     var errorCode = !string.IsNullOrWhiteSpace(error?.ErrorCode)
                         ? error.ErrorCode
-                        : ((int)response.StatusCode) is >= 400 and < 500 ? "Validation" : "ServerError";
+                        : statusCode is >= 400 and < 500 ? "Validation" : "ServerError";
 
                     return OperationResult<UpdateProductImagesResponse>.Failure(
                         errorCode,
-                        error?.Message ?? $"HTTP {(int)response.StatusCode}",
+                        error?.Message ?? $"HTTP {statusCode}",
                         response.StatusCode);
                 }
 

@@ -34,7 +34,7 @@ namespace ImageDealer.Services.BackgroundServices
 
             await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
 
-            if (!_networkHealth.IsOnline)
+            if (!_networkHealth.IsApiReachable)
             {
                 _logger.LogWarning("Network offline — delaying initial Keycloak authentication until connectivity is restored");
                 try
@@ -63,7 +63,7 @@ namespace ImageDealer.Services.BackgroundServices
             {
                 try
                 {
-                    if (!_networkHealth.IsOnline)
+                    if (!_networkHealth.IsApiReachable)
                     {
                         _logger.LogWarning("Network offline — skipping Keycloak token refresh until connectivity is restored");
                         await _networkHealth.WaitForOnlineAsync(stoppingToken);

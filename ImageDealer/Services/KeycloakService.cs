@@ -58,7 +58,7 @@ namespace ImageDealer.Services
                     { "password", password }
                 };
 
-                var response = await _httpClient.PostAsync(
+                using var response = await _httpClient.PostAsync(
                     _options.AuthEndpoint,
                     new FormUrlEncodedContent(formData),
                     cancellationToken);
@@ -112,7 +112,7 @@ namespace ImageDealer.Services
                     { "refresh_token", refreshToken }
                 };
 
-                var response = await _httpClient.PostAsync(
+                using var response = await _httpClient.PostAsync(
                     _options.AuthEndpoint,
                     new FormUrlEncodedContent(formData),
                     cancellationToken);

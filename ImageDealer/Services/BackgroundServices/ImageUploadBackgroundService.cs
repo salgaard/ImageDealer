@@ -84,7 +84,7 @@ namespace ImageDealer.Services
             {
                 _statusNotifier.RequestStatusUpdateIfNeeded();
 
-                if (!_networkHealth.IsOnline)
+                if (!_networkHealth.IsApiReachable)
                 {
                     _logger.LogWarning("Network is offline — pausing uploads until connectivity is restored");
                     try
@@ -121,7 +121,7 @@ namespace ImageDealer.Services
                 var nextBatch = _fileProcessor.GetNextBatch(_options.UploadBatchSize, _options.UploadableFolder);
                 while (nextBatch.Any() && _processingController.IsAutoEnabled && !stoppingToken.IsCancellationRequested)
                 {
-                    if (!_networkHealth.IsOnline)
+                    if (!_networkHealth.IsApiReachable)
                     {
                         _logger.LogWarning("Network went offline during upload loop — breaking current batch processing");
                         break;

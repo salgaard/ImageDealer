@@ -9,20 +9,20 @@ internal sealed class FakeNetworkHealthService : INetworkHealthService
 {
     private readonly TaskCompletionSource _onlineTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public bool IsOnline { get; private set; }
+    public bool IsApiReachable { get; private set; }
 
     public DateTimeOffset? LastCheckUtc => DateTimeOffset.UtcNow;
 
-    public void SetOnline(bool online)
+    public void SetApiReachable(bool reachable)
     {
-        IsOnline = online;
-        if (online)
+        IsApiReachable = reachable;
+        if (reachable)
         {
             _onlineTcs.TrySetResult();
         }
     }
 
     public Task WaitForOnlineAsync(CancellationToken cancellationToken)
-        => IsOnline ? Task.CompletedTask : _onlineTcs.Task.WaitAsync(cancellationToken);
+        => IsApiReachable ? Task.CompletedTask : _onlineTcs.Task.WaitAsync(cancellationToken);
 }
 

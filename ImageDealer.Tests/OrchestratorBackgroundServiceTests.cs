@@ -43,7 +43,7 @@ public class OrchestratorBackgroundServiceTests
 
     private sealed class FakeNetworkHealth : INetworkHealthService
     {
-        public bool IsOnline { get; set; } = true;
+        public bool IsApiReachable { get; set; } = true;
         public DateTimeOffset? LastCheckUtc => DateTimeOffset.UtcNow;
         public Task WaitForOnlineAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
@@ -115,7 +115,7 @@ public class OrchestratorBackgroundServiceTests
         var controller = new ProcessingControllerService();
         var lifetime = new FakeApplicationLifetime();
         var status = new StatusUpdateNotifier();
-        var network = new FakeNetworkHealth { IsOnline = false };
+        var network = new FakeNetworkHealth { IsApiReachable = false };
 
         var svc = new ImageUploadBackgroundService(
             NullLogger<ImageUploadBackgroundService>.Instance,

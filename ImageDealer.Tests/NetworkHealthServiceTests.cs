@@ -65,15 +65,15 @@ public class NetworkHealthServiceTests
         // Start online by forcing a success first
         handler.Handler = _ => new HttpResponseMessage(HttpStatusCode.OK);
         await InvokeProbeAsync(svc, CancellationToken.None);
-        Assert.True(svc.IsOnline);
+        Assert.True(svc.IsApiReachable);
 
         // Now fail twice to cross threshold
         handler.Handler = _ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
         await InvokeProbeAsync(svc, CancellationToken.None);
-        Assert.True(svc.IsOnline); // first failure, still online
+        Assert.True(svc.IsApiReachable); // first failure, still online
 
         await InvokeProbeAsync(svc, CancellationToken.None);
-        Assert.False(svc.IsOnline);
+        Assert.False(svc.IsApiReachable);
         Assert.NotNull(svc.LastCheckUtc);
     }
 
@@ -94,17 +94,17 @@ public class NetworkHealthServiceTests
         // Start online
         handler.Handler = _ => new HttpResponseMessage(HttpStatusCode.OK);
         await InvokeProbeAsync(svc, CancellationToken.None);
-        Assert.True(svc.IsOnline);
+        Assert.True(svc.IsApiReachable);
 
         // Fail once to go offline
         handler.Handler = _ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
         await InvokeProbeAsync(svc, CancellationToken.None);
-        Assert.False(svc.IsOnline);
+        Assert.False(svc.IsApiReachable);
 
         // Success again should mark online
         handler.Handler = _ => new HttpResponseMessage(HttpStatusCode.OK);
         await InvokeProbeAsync(svc, CancellationToken.None);
-        Assert.True(svc.IsOnline);
+        Assert.True(svc.IsApiReachable);
     }
 
     [Fact]
@@ -125,7 +125,7 @@ public class NetworkHealthServiceTests
 
         // Ensure offline by failing a probe
         await InvokeProbeAsync(svc, CancellationToken.None);
-        Assert.False(svc.IsOnline);
+        Assert.False(svc.IsApiReachable);
 
         var waitTask = svc.WaitForOnlineAsync(cts.Token);
 
@@ -134,7 +134,7 @@ public class NetworkHealthServiceTests
         await InvokeProbeAsync(svc, CancellationToken.None);
 
         await waitTask;
-        Assert.True(svc.IsOnline);
+        Assert.True(svc.IsApiReachable);
     }
 }
 

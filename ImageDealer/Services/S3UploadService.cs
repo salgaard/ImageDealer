@@ -49,7 +49,7 @@ namespace ImageDealer.Services
             ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
             try
             {
-                if (!_networkHealth.IsOnline)
+                if (!_networkHealth.IsApiReachable)
                 {
                     _logger.LogWarning("Network offline — fast-failing upload for {FileName} with NetworkUnavailable", fileName);
                     return new UploadResult
@@ -126,29 +126,32 @@ namespace ImageDealer.Services
                     };
                 }
 
-                if (response.IsSuccessStatusCode)
+                using (response)
                 {
-                    _logger.LogDebug("Successfully uploaded {FileName} to S3", fileName);
+                    if (response.IsSuccessStatusCode)
+                    {
+                        _logger.LogDebug("Successfully uploaded {FileName} to S3", fileName);
+                        return new UploadResult
+                        {
+                            Success = true,
+                            S3Key = s3Key,
+                            FailureReason = UploadFailureReason.None
+                        };
+                    }
+
+                    var errorContent = await response.Content.ReadAsStringAsync(cancellationToken);
+                    _logger.LogError(
+                        "Failed to upload {FileName}: {StatusCode} - {Error}",
+                        fileName,
+                        response.StatusCode,
+                        errorContent);
+
                     return new UploadResult
                     {
-                        Success = true,
-                        S3Key = s3Key,
-                        FailureReason = UploadFailureReason.None
+                        Success = false,
+                        FailureReason = UploadFailureReason.RemoteError
                     };
                 }
-
-                var errorContent = await response.Content.ReadAsStringAsync(cancellationToken);
-                _logger.LogError(
-                    "Failed to upload {FileName}: {StatusCode} - {Error}",
-                    fileName,
-                    response.StatusCode,
-                    errorContent);
-
-                return new UploadResult
-                {
-                    Success = false,
-                    FailureReason = UploadFailureReason.RemoteError
-                };
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

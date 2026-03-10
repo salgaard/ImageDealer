@@ -102,7 +102,7 @@ public sealed class StatusBuilder : IStatusBuilder
                 UploadFailed = new FolderFiles { Files = GetFiles(uploadFailedFolder) },
                 UploadStagingFailed = new FolderFiles { Files = GetFiles(uploadStagingFailedFolder) }
             },
-            NetworkOnline = _networkHealth.IsOnline,
+            ApiReachable = _networkHealth.IsApiReachable,
             LastNetworkCheckUtc = _networkHealth.LastCheckUtc,
             PendingProductUpdateKeys = pendingProductUpdateKeys,
             FailedProductUpdateKeys = failedProductUpdateKeys,

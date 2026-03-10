@@ -29,7 +29,7 @@ public class BatchedProductImageUpdateServiceIntegrationTests
         var keyStore = provider.GetRequiredService<IProductUpdateKeyStore>();
         var updateService = new FakeProductImageUpdateService();
         var network = new FakeNetworkHealthService { };
-        network.SetOnline(true);
+        network.SetApiReachable(true);
 
         var statusNotifier = new StatusUpdateNotifier();
         var service = new BatchedProductImageUpdateService(options, logger, keyStore, updateService, network, statusNotifier);
@@ -102,7 +102,7 @@ public class BatchedProductImageUpdateServiceIntegrationTests
     public async Task NetworkFlapping_DoesNotProcessWhileOffline()
     {
         var (service, updateService, network, basePath, options) = CreateService();
-        network.SetOnline(false);
+        network.SetApiReachable(false);
 
         var keys = new List<string> { "k1", "k2" };
         var pendingPath = Path.Combine(basePath, options.PendingProductUpdatesFileName);

@@ -56,7 +56,7 @@ namespace ImageDealer.Services
         /// </summary>
         public async Task<string> GetAccessTokenAsync(CancellationToken cancellationToken = default)
         {
-            if (!_networkHealth.IsOnline)
+            if (!_networkHealth.IsApiReachable)
             {
                 _logger.LogWarning("Network offline — delaying Keycloak access token retrieval until connectivity is restored");
                 await _networkHealth.WaitForOnlineAsync(cancellationToken);
@@ -124,7 +124,7 @@ namespace ImageDealer.Services
 
             try
             {
-                if (!_networkHealth.IsOnline)
+                if (!_networkHealth.IsApiReachable)
                 {
                     _logger.LogWarning("Network offline — delaying Keycloak token refresh until connectivity is restored");
                     await _networkHealth.WaitForOnlineAsync(cancellationToken);
@@ -157,7 +157,7 @@ namespace ImageDealer.Services
 
             try
             {
-                if (!_networkHealth.IsOnline)
+                if (!_networkHealth.IsApiReachable)
                 {
                     _logger.LogWarning("Network offline — delaying Keycloak authentication until connectivity is restored");
                     await _networkHealth.WaitForOnlineAsync(cancellationToken);

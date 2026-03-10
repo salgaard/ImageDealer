@@ -144,13 +144,13 @@ public partial class MainWindow : Window
             return;
         }
 
-        var networkText = status.NetworkOnline
-            ? "Network: Online"
-            : "Network: OFFLINE (uploads paused)";
+        var networkText = status.ApiReachable
+            ? "API: Online"
+            : "API: Unreachable (uploads paused)";
 
         StatusText.Text = $"{status.Status} — {networkText}";
 
-        NetworkIndicator.Fill = status.NetworkOnline
+        NetworkIndicator.Fill = status.ApiReachable
             ? (Brush)FindResource("OnlineBrush")
             : (Brush)FindResource("OfflineBrush");
 

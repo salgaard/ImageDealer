@@ -228,7 +228,7 @@ When S3 or the ImageDealer API cannot be reached (for example because the vision
   - While the network is down, compressed files accumulate in `uploadable/`.
   - When S3 upload attempts are exhausted for a given file, it is moved to `upload_failed/`. `UploadRetryBackgroundService` periodically retries these files by moving them back to `uploadable/`. Files that hit the per-file attempt limit enter a cooldown; after `UploadRetryCooldownSeconds`, they are retried again. (Failures when moving files into the upload folder go to `upload_staging_failed/` when configured; `UploadStagingRetryBackgroundService` handles those.)
 - **Product updates wait for connectivity**:
-  - `BatchedProductImageUpdateService` checks `INetworkHealthService` and will skip and wait if `NetworkOnline` is false, avoiding unnecessary calls when the backend is unreachable.
+  - `BatchedProductImageUpdateService` checks `INetworkHealthService` and will skip and wait if `ApiReachable` is false, avoiding unnecessary calls when the backend is unreachable.
   - S3 keys scheduled for product updates are written to the pending JSON file. Failed batches are moved into the failed JSON file and retried with exponential backoff based on `ProductUpdateRetryBaseDelayMs` and `ProductUpdateMaxRetries`.
   - After all attempts are exhausted or when a non-retryable validation error is returned, keys are written to the dead-letter JSON file. After `ProductUpdateDeadLetterCooldownSeconds`, `DeadLetterRetryBackgroundService` moves them back for retry.
 
@@ -236,7 +236,7 @@ Throughout this process, the `NamedPipeServer` exposes:
 
 - The current counts of files in each folder (`Incoming`, `Compressing`, `Uploadable`, `CompressionFailed`, `UploadFailed`, `UploadStagingFailed`).
 - The current sets of `PendingProductUpdateKeys`, `FailedProductUpdateKeys`, and `DeadLetterProductUpdateKeys`.
-- The `NetworkOnline` flag and consecutive failure counters for the retry services.
+- The `ApiReachable` flag and consecutive failure counters for the retry services.
 
 These are surfaced to the UI via `StatusResponse`.
 

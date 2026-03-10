@@ -103,6 +103,31 @@ public class ProductImageUpdateServiceTests
     }
 
     [Fact]
+    public async Task Update_UnprocessableEntity_422_DeserializesUpdateProductImagesResponse()
+    {
+        var apiResult = new UpdateProductImagesResponse
+        {
+            Message = "No products found matching the provided images",
+            Failed = 2,
+            GroupsProcessed = 2,
+            Errors = new List<string> { "e1", "e2" }
+        };
+        var body = JsonSerializer.Serialize(apiResult, SharedJsonSerializerContext.Default.UpdateProductImagesResponse);
+
+        var service = CreateService(_ =>
+            new HttpResponseMessage(HttpStatusCode.UnprocessableEntity)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            });
+
+        var result = await service.UpdateProductImagesBatchAsyncResult(new List<string> { "k1", "k2" }, CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal("Validation", result.ErrorCode);
+        Assert.Equal("No products found matching the provided images", result.ErrorMessage);
+    }
+
+    [Fact]
     public async Task Update_ServerError_ProducesServerErrorCode()
     {
         var error = new ErrorResponse { Message = "boom" };

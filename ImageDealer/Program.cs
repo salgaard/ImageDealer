@@ -7,6 +7,7 @@ using ImageDealer.Services;
 using ImageDealer.Services.BackgroundServices;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Serilog;
 using System.Diagnostics;
 using System.Reflection;
 
@@ -161,6 +162,14 @@ public static partial class Program
                 ?? throw new InvalidOperationException($"TestImageFeederBackgroundService not found in ImageDealer.DevTools (assembly: {devToolsAsm.FullName})");
             builder.Services.AddSingleton(typeof(Microsoft.Extensions.Hosting.IHostedService), feederType);
         }
+
+        // Serilog file logging (MEL filters by LogLevel; Serilog receives and writes to file)
+        var logPath = Path.Combine(AppContext.BaseDirectory, "logs", "imagedealer-.log");
+        var serilogLogger = new LoggerConfiguration()
+            .MinimumLevel.Debug()
+            .WriteTo.File(logPath, rollingInterval: RollingInterval.Day, retainedFileCountLimit: 14)
+            .CreateLogger();
+        builder.Logging.AddSerilog(serilogLogger, dispose: true);
 
         // Build and run
         var host = builder.Build();

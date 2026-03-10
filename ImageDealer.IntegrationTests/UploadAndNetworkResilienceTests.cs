@@ -10,7 +10,7 @@ public class UploadAndNetworkResilienceTests
 {
     private sealed class FakeNetworkHealthService : INetworkHealthService
     {
-        public bool IsOnline { get; set; }
+        public bool IsApiReachable { get; set; }
         public DateTimeOffset? LastCheckUtc => DateTimeOffset.UtcNow;
         public Task WaitForOnlineAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
@@ -23,7 +23,7 @@ public class UploadAndNetworkResilienceTests
 
         public Task<UploadResult> UploadImageAsync(string filePath, string fileName, CancellationToken cancellationToken)
         {
-            if (!Network.IsOnline)
+            if (!Network.IsApiReachable)
             {
                 return Task.FromResult(new UploadResult
                 {
@@ -73,7 +73,7 @@ public class UploadAndNetworkResilienceTests
         File.WriteAllText(file1, "data1");
         File.WriteAllText(file2, "data2");
 
-        var network = new FakeNetworkHealthService { IsOnline = false };
+        var network = new FakeNetworkHealthService { IsApiReachable = false };
         var uploadSvc = new FakeS3UploadService(network);
         var queue = new FakeUpdateQueue();
 
@@ -95,7 +95,7 @@ public class UploadAndNetworkResilienceTests
         Assert.Empty(queue.Keys);
 
         // Now bring network online and run again.
-        network.IsOnline = true;
+        network.IsApiReachable = true;
         batch = new DirectoryInfo(uploadablePath).GetFiles();
         await fileProcessor.UploadBatchAsync(batch, CancellationToken.None);
 

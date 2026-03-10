@@ -47,7 +47,7 @@ public class StatusBuilderTests
         var controller = new ProcessingControllerService();
         controller.StopAuto();
         var networkHealth = new FakeNetworkHealthService();
-        networkHealth.SetOnline(true);
+        networkHealth.SetApiReachable(true);
         var failureCounters = new FakeStatusFailureCounters(0, 0, 0, 0);
 
         var builder = new StatusBuilder(
@@ -61,7 +61,7 @@ public class StatusBuilderTests
 
         Assert.Equal("running: auto disabled", result.Status);
         Assert.False(result.AutoEnabled);
-        Assert.True(result.NetworkOnline);
+        Assert.True(result.ApiReachable);
         Assert.Equal(2, result.Folders.Incoming.Files.Length);
         Assert.Contains("a.jpg", result.Folders.Incoming.Files);
         Assert.Contains("b.png", result.Folders.Incoming.Files);
@@ -92,7 +92,7 @@ public class StatusBuilderTests
         var controller = new ProcessingControllerService();
         controller.StopAuto();
         var networkHealth = new FakeNetworkHealthService();
-        networkHealth.SetOnline(false);
+        networkHealth.SetApiReachable(false);
         var failureCounters = new FakeStatusFailureCounters(1, 2, 4, 3);
 
         var builder = new StatusBuilder(
@@ -112,7 +112,7 @@ public class StatusBuilderTests
         Assert.Equal(2, result.DeadLetterProductUpdateKeys.Length);
         Assert.Contains("key4", result.DeadLetterProductUpdateKeys);
         Assert.Contains("key5", result.DeadLetterProductUpdateKeys);
-        Assert.False(result.NetworkOnline);
+        Assert.False(result.ApiReachable);
         Assert.Equal(1, result.CompressionRetryConsecutiveFailures);
         Assert.Equal(2, result.UploadStagingRetryConsecutiveFailures);
         Assert.Equal(4, result.UploadRetryConsecutiveFailures);
@@ -129,7 +129,7 @@ public class StatusBuilderTests
         var controller = new ProcessingControllerService();
         controller.StartAuto();
         var networkHealth = new FakeNetworkHealthService();
-        networkHealth.SetOnline(true);
+        networkHealth.SetApiReachable(true);
         var failureCounters = new FakeStatusFailureCounters(0, 0, 0, 0);
 
         var builder = new StatusBuilder(

@@ -167,7 +167,7 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
         {
             try
             {
-                if (!_networkHealth.IsOnline)
+                if (!_networkHealth.IsApiReachable)
                 {
                     _logger.LogWarning(
                         "Network offline — skipping product image batch update for {Count} keys until connectivity is restored",
