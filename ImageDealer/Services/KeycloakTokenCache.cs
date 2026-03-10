@@ -78,7 +78,8 @@ namespace ImageDealer.Services
                 }
 
                 return _currentToken?.AccessToken
-                    ?? throw new InvalidOperationException("Failed to obtain access token");
+                    ?? throw new InvalidOperationException(
+                        "Failed to obtain access token. Login or refresh may have failed; check logs for HTTP status or error details.");
             }
             finally
             {

@@ -13,6 +13,7 @@ namespace ImageDealer.Handlers
     {
         private readonly IKeycloakTokenCache _tokenCache;
 
+        /// <summary>Creates the handler with the token cache used to obtain Bearer tokens for API requests.</summary>
         public KeycloakTokenHandler(IKeycloakTokenCache tokenCache)
         {
             _tokenCache = tokenCache;

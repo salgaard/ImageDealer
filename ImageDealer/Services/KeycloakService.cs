@@ -10,7 +10,10 @@ namespace ImageDealer.Services
     /// </summary>
     public interface IKeycloakService
     {
+        /// <summary>Authenticates with Keycloak using username/password and returns the token response.</summary>
         Task<TokenResponse> AuthenticateAsync(string username, string password, CancellationToken cancellationToken = default);
+
+        /// <summary>Refreshes the access token using the refresh token and returns the new token response.</summary>
         Task<TokenResponse> RefreshTokenAsync(string refreshToken, CancellationToken cancellationToken = default);
     }
 
@@ -43,6 +46,8 @@ namespace ImageDealer.Services
             string password,
             CancellationToken cancellationToken = default)
         {
+            ArgumentException.ThrowIfNullOrWhiteSpace(username);
+            ArgumentException.ThrowIfNullOrWhiteSpace(password);
             try
             {
                 var formData = new Dictionary<string, string>

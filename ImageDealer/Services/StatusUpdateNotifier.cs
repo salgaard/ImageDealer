@@ -12,7 +12,11 @@ namespace ImageDealer.Services
 
         /// <summary>True if at least one subscriber is listening for status updates.</summary>
         bool HasSubscribers { get; }
+
+        /// <summary>Immediately raises the StatusUpdateRequested event to notify all subscribers.</summary>
         void RequestStatusUpdate();
+
+        /// <summary>Requests a status update only if at least 1 second has passed since the last request (throttling).</summary>
         void RequestStatusUpdateIfNeeded();
     }
 

@@ -29,6 +29,7 @@ internal static class GlobalExceptionLogging
             }
             catch
             {
+                // Intentional: do not fail when logging unhandled exceptions; avoid recursive crash
             }
         };
 
@@ -40,25 +41,48 @@ internal static class GlobalExceptionLogging
             }
             catch
             {
+                // Intentional: do not fail when logging unhandled exceptions; avoid recursive crash
             }
 
             e.SetObserved();
         };
     }
 
+    /// <summary>Writes an unhandled exception to the log file; falls back to Console.Error if file write fails.</summary>
     internal static void LogUnhandled(string unhandledLogPath, UnhandledExceptionEventArgs e)
     {
         var ex = e.ExceptionObject as Exception;
         var message = $"[UNHANDLED] {DateTimeOffset.UtcNow:o} IsTerminating={e.IsTerminating} Exception={ex}";
-        Directory.CreateDirectory(Path.GetDirectoryName(unhandledLogPath)!);
-        File.AppendAllLines(unhandledLogPath, new[] { message });
+        if (!TryWriteToFile(unhandledLogPath, message))
+            Console.Error.WriteLine(message);
     }
 
+    /// <summary>Writes an unobserved task exception to the log file; falls back to Console.Error if file write fails.</summary>
     internal static void LogUnobserved(string unhandledLogPath, UnobservedTaskExceptionEventArgs e)
     {
         var message = $"[UNOBSERVED] {DateTimeOffset.UtcNow:o} Exception={e.Exception}";
-        Directory.CreateDirectory(Path.GetDirectoryName(unhandledLogPath)!);
-        File.AppendAllLines(unhandledLogPath, new[] { message });
+        if (!TryWriteToFile(unhandledLogPath, message))
+            Console.Error.WriteLine(message);
+    }
+
+    private static bool TryWriteToFile(string unhandledLogPath, string message)
+    {
+        for (int attempt = 1; attempt <= 2; attempt++)
+        {
+            try
+            {
+                var dir = Path.GetDirectoryName(unhandledLogPath);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+                File.AppendAllLines(unhandledLogPath, new[] { message });
+                return true;
+            }
+            catch (IOException) when (attempt < 2)
+            {
+                System.Threading.Thread.Sleep(50);
+            }
+        }
+        return false;
     }
 }
 

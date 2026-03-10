@@ -1,4 +1,5 @@
 using System.Globalization;
+using Microsoft.Extensions.Logging;
 
 namespace ImageDealer.Helpers;
 
@@ -13,7 +14,9 @@ public static class NewImageFilenameParser
     /// Tries to parse the filename and extract timestamp (S3-safe format) and camera orientation.
     /// Returns null if parsing fails.
     /// </summary>
-    public static (string TimestampForS3Key, string CameraOrientation)? TryParse(string fileName)
+    /// <param name="fileName">The filename to parse (e.g. date_hourminutesecond_millisecond_errortype_id_cameraorentation.bmp).</param>
+    /// <param name="logger">Optional logger for diagnostic output when parsing fails (e.g. invalid date).</param>
+    public static (string TimestampForS3Key, string CameraOrientation)? TryParse(string fileName, ILogger? logger = null)
     {
         if (string.IsNullOrWhiteSpace(fileName))
             return null;
@@ -28,7 +31,7 @@ public static class NewImageFilenameParser
 
         // Format: date_hourminutesecond_millisecond_errortype_id_cameraorentation
         // date = YYYYMMDD, hourminutesecond = HHMMSS, millisecond = 3 digits
-        // cameraorientation = last part
+        // cameraorientation = last part. Timestamp is converted to S3-safe format (colons→underscores, +→p).
         var datePart = parts[0];
         var hourMinSecPart = parts[1];
         var millisecondPart = parts[2];
@@ -59,8 +62,9 @@ public static class NewImageFilenameParser
 
             return (s3SafeTimestamp, cameraOrientation);
         }
-        catch (ArgumentOutOfRangeException)
+        catch (ArgumentOutOfRangeException ex)
         {
+            logger?.LogDebug(ex, "Filename parse failed (invalid date): {FileName}", fileName);
             return null;
         }
     }

@@ -152,6 +152,40 @@ public class JsonFileHelperTests
     }
 
     [Fact]
+    public void ReadJsonWithEncodingFallback_WhenFileExists_ReturnsParsedContent()
+    {
+        var (path, _) = CreateTempFile("""["sync1","sync2"]""");
+
+        var json = JsonFileHelper.ReadJsonWithEncodingFallback(path);
+        var result = JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString) ?? [];
+
+        Assert.Equal(2, result.Count);
+        Assert.Contains("sync1", result);
+        Assert.Contains("sync2", result);
+    }
+
+    [Fact]
+    public void ReadJsonWithEncodingFallback_WhenFileEmpty_ReturnsEmptyArray()
+    {
+        var (path, _) = CreateTempFile("");
+
+        var json = JsonFileHelper.ReadJsonWithEncodingFallback(path);
+
+        Assert.Equal("[]", json);
+    }
+
+    [Fact]
+    public void ReadJsonWithEncodingFallback_WhenFileUtf16_Parses()
+    {
+        var (path, _) = CreateTempFileWithEncoding("""["a","b"]""", Encoding.Unicode);
+
+        var json = JsonFileHelper.ReadJsonWithEncodingFallback(path);
+        var result = JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.ListString) ?? [];
+
+        Assert.Equal(2, result.Count);
+    }
+
+    [Fact]
     public void TryReadJson_WhenFileExists_ReturnsParsedContent()
     {
         var (path, _) = CreateTempFile("""["sync1","sync2"]""");

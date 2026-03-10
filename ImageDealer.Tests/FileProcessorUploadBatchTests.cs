@@ -64,6 +64,45 @@ public class FileProcessorUploadBatchTests
     }
 
     [Fact]
+    public void GetNextBatch_WhenBatchSizeZero_ThrowsArgumentOutOfRangeException()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+        var uploadService = new FakeUploadService();
+        var queue = new FakeUpdateQueue();
+        var service = CreateService(basePath, options, uploadService, queue);
+
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => service.GetNextBatch(0, options.IncomingFolder));
+    }
+
+    [Fact]
+    public void GetNextBatch_WhenFolderPathNull_Throws()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+        var uploadService = new FakeUploadService();
+        var queue = new FakeUpdateQueue();
+        var service = CreateService(basePath, options, uploadService, queue);
+
+        Assert.ThrowsAny<ArgumentException>(
+            () => service.GetNextBatch(5, null!));
+    }
+
+    [Fact]
+    public void GetNextBatch_WhenFolderPathEmpty_ThrowsArgumentException()
+    {
+        var basePath = ImageDealerTestConfig.CreateTempBasePath();
+        var options = ImageDealerTestConfig.CreateDefaultOptions(basePath);
+        var uploadService = new FakeUploadService();
+        var queue = new FakeUpdateQueue();
+        var service = CreateService(basePath, options, uploadService, queue);
+
+        Assert.Throws<ArgumentException>(
+            () => service.GetNextBatch(5, ""));
+    }
+
+    [Fact]
     public async Task UploadBatch_SuccessfulUploads_DeleteFilesAndEnqueueKeys()
     {
         var basePath = ImageDealerTestConfig.CreateTempBasePath();

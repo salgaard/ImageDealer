@@ -137,6 +137,7 @@ namespace ImageDealer.Services
             _statusNotifier.RequestStatusUpdateIfNeeded();
         }
 
+        /// <summary>Creates and starts the FolderWatcherService on the uploadable folder; subscribes to FilesArrived to signal the upload loop.</summary>
         private void StartWatcher()
         {
             var watchPath = Path.Combine(_options.BasePath, _options.UploadableFolder);
@@ -158,8 +159,9 @@ namespace ImageDealer.Services
             {
                 _signal.Release();
             }
-            catch (SemaphoreFullException)
+            catch (SemaphoreFullException ex)
             {
+                _logger.LogWarning(ex, "SemaphoreFullException on Release — upload loop already signaled");
             }
         }
 

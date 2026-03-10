@@ -99,8 +99,9 @@ public partial class MainWindow : Window
             var raw = await _pipeClient.SendCommandAsync("status", ct: _cts.Token);
             ApplyStatus(ParseStatus(raw));
         }
-        catch (TimeoutException)
+        catch (TimeoutException ex)
         {
+            _logger.LogWarning(ex, "Status refresh timed out — server not responding");
             StatusText.Text = "Error: Server is not responding (timeout)";
         }
         catch (OperationCanceledException) { }
@@ -204,7 +205,7 @@ public partial class MainWindow : Window
         _pipeClient.PushReceived -= OnPushReceived;
         _cts.Cancel();
 
-        try { await _pipeClient.DisposeAsync(); } catch { }
+        try { await _pipeClient.DisposeAsync(); } catch { } // Dispose best-effort on shutdown
 
         _cts.Dispose();
         base.OnClosed(e);

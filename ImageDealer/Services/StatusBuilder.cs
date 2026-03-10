@@ -40,6 +40,11 @@ public sealed class StatusBuilder : IStatusBuilder
         INetworkHealthService networkHealth,
         IStatusFailureCounters failureCounters)
     {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(processingController);
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(networkHealth);
+        ArgumentNullException.ThrowIfNull(failureCounters);
         _options = options;
         _processingController = processingController;
         _logger = logger;
@@ -109,6 +114,7 @@ public sealed class StatusBuilder : IStatusBuilder
         };
     }
 
+    /// <summary>Reads product update keys from a JSON file. Supports dual formats: object {"key":"timestamp"} yields keys from property names; array ["key1","key2"] yields keys from elements.</summary>
     private string[] ReadProductUpdateKeys(string path)
     {
         return JsonFileHelper.TryReadJson(
@@ -118,8 +124,10 @@ public sealed class StatusBuilder : IStatusBuilder
                 using var doc = JsonDocument.Parse(json);
                 var root = doc.RootElement;
 
+                // Object format (e.g. dead-letter): keys are property names
                 if (root.ValueKind == JsonValueKind.Object)
                     return root.EnumerateObject().Select(p => p.Name).ToArray();
+                // Array format (e.g. pending, failed): keys are array elements
                 if (root.ValueKind == JsonValueKind.Array)
                     return JsonSerializer.Deserialize(json, SharedJsonSerializerContext.Default.StringArray)
                            ?? Array.Empty<string>();

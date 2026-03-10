@@ -150,7 +150,7 @@ public sealed class SystemMetricsCollector : IDisposable
                     if (totalMB > 0 && availableMB > 0) break;
                 }
             }
-            catch { }
+            catch { } // Linux /proc/meminfo read; ignore on non-Linux or parse errors
         }
     }
 

@@ -65,6 +65,9 @@ public sealed class FileProcessorService : IFileProcessorService
     /// </summary>
     public IReadOnlyList<FileInfo> GetNextBatch(int batchSize, string folderPath)
     {
+        if (batchSize <= 0)
+            throw new ArgumentOutOfRangeException(nameof(batchSize), batchSize, "Batch size must be greater than zero.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(folderPath);
         var path = Path.Combine(_options.BasePath, folderPath);
         if (!Directory.Exists(path))
             return Array.Empty<FileInfo>();
@@ -75,7 +78,7 @@ public sealed class FileProcessorService : IFileProcessorService
             .GetFiles("*.*", SearchOption.AllDirectories)
             .Where(f =>
                 imageExtensions.Contains(f.Extension.ToLowerInvariant()) &&
-                IsFileReady(f.FullName))
+                IsFileReady(f.FullName, _logger))
             .OrderBy(f => f.CreationTimeUtc)
             .Take(batchSize)
             .ToList();
@@ -85,20 +88,27 @@ public sealed class FileProcessorService : IFileProcessorService
 
     /// <summary>
     /// Returns true if the file can be opened for read-write with exclusive access (not locked by another process).
+    /// Uses FileShare.None to detect files still being written by another process.
     /// </summary>
-    private static bool IsFileReady(string filePath)
+    private static bool IsFileReady(string filePath, ILogger? logger = null)
     {
         try
         {
             using var stream = new FileStream(
                 filePath,
                 FileMode.Open,
-                FileAccess.ReadWrite,   
-                FileShare.None);        
+                FileAccess.ReadWrite,
+                FileShare.None);
             return true;
         }
-        catch (IOException)
+        catch (IOException ex)
         {
+            logger?.LogDebug(ex, "File not ready (locked or inaccessible): {Path}", filePath);
+            return false;
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            logger?.LogDebug(ex, "File not ready (access denied): {Path}", filePath);
             return false;
         }
     }
@@ -110,6 +120,7 @@ public sealed class FileProcessorService : IFileProcessorService
         string source,
         string destination,
         CancellationToken ct,
+        ILogger? logger = null,
         int maxAttempts = 5,
         int delayMs = 200)
     {
@@ -129,16 +140,19 @@ public sealed class FileProcessorService : IFileProcessorService
             {
                 await Task.Delay(delayMs * (i + 1), ct);
             }
-            catch (IOException)
+            catch (IOException ex)
             {
+                logger?.LogDebug(ex, "Move failed (IOException): {Source} -> {Destination}", source, destination);
                 return false;
             }
-            catch (UnauthorizedAccessException)
+            catch (UnauthorizedAccessException ex)
             {
+                logger?.LogDebug(ex, "Move failed (UnauthorizedAccessException): {Source} -> {Destination}", source, destination);
                 return false;
             }
         }
 
+        logger?.LogDebug("Move failed after {Attempts} attempts: {Source} -> {Destination}", maxAttempts, source, destination);
         return false;
     }
 
@@ -155,6 +169,7 @@ public sealed class FileProcessorService : IFileProcessorService
         var sourceExists = File.Exists(compressedFilePath);
         var destExists = File.Exists(uploadableFilePath);
 
+        // Case 1: Source missing but dest exists — move likely succeeded, treat as success
         if (!sourceExists && destExists)
         {
             _logger.LogWarning(
@@ -165,6 +180,7 @@ public sealed class FileProcessorService : IFileProcessorService
             return (0, 0);
         }
 
+        // Case 2: Both missing — possible external delete, count as failed
         if (!sourceExists && !destExists)
         {
             _logger.LogError(
@@ -175,6 +191,7 @@ public sealed class FileProcessorService : IFileProcessorService
             return (-1, 1);
         }
 
+        // Case 3: Source exists — move to upload staging failed for retry
         var compressedFailedPath = Path.Combine(uploadStagingFailedPath, compressedFileName);
         try
         {
@@ -236,7 +253,7 @@ public sealed class FileProcessorService : IFileProcessorService
                 var iniPath = Path.Combine(fileDir, Path.GetFileNameWithoutExtension(originalFileName) + ".ini");
 
                 var (lane, cavity) = IniSidecarParser.TryParse(iniPath, _logger);
-                var parsed = NewImageFilenameParser.TryParse(originalFileName);
+                var parsed = NewImageFilenameParser.TryParse(originalFileName, _logger);
 
                 if (parsed is null)
                 {
@@ -244,7 +261,7 @@ public sealed class FileProcessorService : IFileProcessorService
                     var unparseableFailedPath = Path.Combine(failedPath, originalFileName);
                     try
                     {
-                        if (file.Exists && IsFileReady(file.FullName))
+                        if (file.Exists && IsFileReady(file.FullName, _logger))
                             File.Move(file.FullName, unparseableFailedPath, overwrite: true);
                     }
                     catch (Exception ex)
@@ -287,7 +304,7 @@ public sealed class FileProcessorService : IFileProcessorService
                         return;
                     }
 
-                    if (!await TryMoveFileAsync(file.FullName, compressingFilePath, ct))
+                    if (!await TryMoveFileAsync(file.FullName, compressingFilePath, ct, _logger))
                     {
                         _logger.LogWarning(
                             "Could not move {File} from incoming to compressing after retries — moving to compression failed",
@@ -332,7 +349,7 @@ public sealed class FileProcessorService : IFileProcessorService
                     File.Delete(compressingFilePath);
                     Interlocked.Increment(ref succeeded);
 
-                if (!await TryMoveFileAsync(compressedFilePath, uploadableFilePath, ct))
+                if (!await TryMoveFileAsync(compressedFilePath, uploadableFilePath, ct, _logger))
                 {
                     var (succeededDelta, failedDelta) = HandleCompressedFileMoveFailure(
                         compressedFileName,

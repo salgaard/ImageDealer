@@ -262,7 +262,7 @@ public sealed class FileLogger : IDisposable
         _queue!.CompleteAdding();
 
         try { _writeTask!.Wait(TimeSpan.FromSeconds(5)); }
-        catch { }
+        catch { } // Wait for flush; ignore timeout on dispose
         finally { _queue.Dispose(); }
     }
 }

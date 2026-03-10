@@ -77,7 +77,7 @@ public sealed class CompressionAlgorithmBenchmark
         _logger.LogSectionEnd("Algorithm Benchmark");
 
         try { Directory.Delete(_tempDir, recursive: true); }
-        catch { }
+        catch { } // Cleanup best-effort; ignore delete failures
     }
 
     private AlgorithmResult RunSingleAlgorithm(

@@ -116,6 +116,7 @@ namespace ImageDealer.Services
             _statusNotifier.RequestStatusUpdateIfNeeded();
         }
 
+        /// <summary>Creates and starts the FolderWatcherService on the incoming folder; subscribes to FilesArrived to signal the processing loop.</summary>
         private void StartWatcher()
         {
             var watchPath = Path.Combine(_options.BasePath, _options.IncomingFolder);
@@ -128,14 +129,16 @@ namespace ImageDealer.Services
             _folderWatcher.Start();
         }
 
+        /// <summary>Releases the semaphore to wake the processing loop; ignores SemaphoreFullException when already signaled.</summary>
         private void Signal()
         {
             try
             {
                 _signal.Release();
             }
-            catch (SemaphoreFullException)
+            catch (SemaphoreFullException ex)
             {
+                _logger.LogWarning(ex, "SemaphoreFullException on Release — processing loop already signaled");
             }
         }
 

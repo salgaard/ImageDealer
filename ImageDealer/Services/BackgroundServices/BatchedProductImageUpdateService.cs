@@ -61,6 +61,9 @@ public sealed class BatchedProductImageUpdateService : BackgroundService, IProdu
     /// </summary>
     public async ValueTask EnqueueAsync(string s3Key, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(s3Key);
+        if (string.IsNullOrWhiteSpace(s3Key))
+            throw new ArgumentException("S3 key cannot be empty.", nameof(s3Key));
         await _keyStore.AddPendingKeysAsync(new[] { s3Key }, cancellationToken);
 
         if (_channel.Writer.TryWrite(s3Key))

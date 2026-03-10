@@ -16,6 +16,8 @@ public static class StartupFolderInitializer
     /// </summary>
     public static void Initialize(ImageDealerConfiguration config, ILogger logger)
     {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(logger);
         var basePath = config.BasePath;
         if (string.IsNullOrWhiteSpace(basePath))
             throw new InvalidOperationException("ImageDealer:BasePath must be configured and non-empty.");
@@ -45,6 +47,8 @@ public static class StartupFolderInitializer
     /// </summary>
     public static void InitializeMetadataFiles(ImageDealerConfiguration config, ILogger logger)
     {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(logger);
         var basePath = config.BasePath;
         if (string.IsNullOrWhiteSpace(basePath))
             return;

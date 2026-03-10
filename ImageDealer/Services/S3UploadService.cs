@@ -45,6 +45,8 @@ namespace ImageDealer.Services
         /// </summary>
         public async Task<UploadResult> UploadImageAsync(string filePath, string fileName, CancellationToken cancellationToken)
         {
+            ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+            ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
             try
             {
                 if (!_networkHealth.IsOnline)

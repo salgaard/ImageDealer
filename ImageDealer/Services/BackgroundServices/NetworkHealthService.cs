@@ -125,12 +125,14 @@ public sealed class NetworkHealthService : BackgroundService, INetworkHealthServ
             using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
             success = (int)response.StatusCode is >= 200 and < 400;
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException ex)
         {
+            _logger.LogDebug(ex, "Network health probe failed: HTTP request error");
             success = false;
         }
-        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
         {
+            _logger.LogDebug(ex, "Network health probe failed: request timed out or was canceled");
             success = false;
         }
 

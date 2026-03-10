@@ -85,6 +85,7 @@ public sealed class FolderWatcherService : IFolderWatcher
         };
     }
 
+    /// <summary>Handles FileSystemWatcher events and raises FilesArrived to notify subscribers.</summary>
     private void OnFileEvent(object sender, FileSystemEventArgs e) => FilesArrived?.Invoke(this, EventArgs.Empty);
 
     /// <summary>

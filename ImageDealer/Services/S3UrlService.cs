@@ -31,6 +31,7 @@ namespace ImageDealer.Services
         private readonly HttpClient _httpClient;
         private readonly ILogger<S3UrlService> _logger;
         private readonly INetworkHealthService _networkHealth;
+        // Throttles offline log messages to avoid spam when network is down
         private bool _loggedOfflineForCurrentPeriod;
         private S3PresignedPost? _cachedPresignedPost;
         private DateTime _presignedPostExpiresAt = DateTime.MinValue;

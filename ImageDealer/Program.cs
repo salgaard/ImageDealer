@@ -39,9 +39,9 @@ public static partial class Program
             var devToolsPath = Path.Combine(AppContext.BaseDirectory, "ImageDealer.DevTools.dll");
             var asm = Assembly.LoadFrom(devToolsPath);
             var type = asm.GetType("ImageDealer.DevTools.DevToolsRunner")
-                ?? throw new InvalidOperationException("DevToolsRunner type not found in ImageDealer.DevTools");
+                ?? throw new InvalidOperationException($"DevToolsRunner type not found in ImageDealer.DevTools (assembly: {asm.FullName})");
             var method = type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static)
-                ?? throw new InvalidOperationException("DevToolsRunner.Run method not found");
+                ?? throw new InvalidOperationException($"DevToolsRunner.Run method not found (type: {type.FullName})");
             var exitCode = method.Invoke(null, [args]) as int? ?? 1;
             Environment.Exit(exitCode);
         }
@@ -158,7 +158,7 @@ public static partial class Program
             var devToolsPath = Path.Combine(AppContext.BaseDirectory, "ImageDealer.DevTools.dll");
             var devToolsAsm = Assembly.LoadFrom(devToolsPath);
             var feederType = devToolsAsm.GetType("ImageDealer.DevTools.TestImageFeederBackgroundService")
-                ?? throw new InvalidOperationException("TestImageFeederBackgroundService not found in ImageDealer.DevTools");
+                ?? throw new InvalidOperationException($"TestImageFeederBackgroundService not found in ImageDealer.DevTools (assembly: {devToolsAsm.FullName})");
             builder.Services.AddSingleton(typeof(Microsoft.Extensions.Hosting.IHostedService), feederType);
         }
 

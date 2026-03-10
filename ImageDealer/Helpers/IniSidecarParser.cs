@@ -81,6 +81,7 @@ public static class IniSidecarParser
     /// <summary>
     /// Finds a section entry where Tag equals the given tagName, then returns Value as int.
     /// Searches all sections (e.g. [Data\ProductInfo\0003], [Data\ProductInfo\0004]).
+    /// Structure: each section has Tag= and Value= pairs; we match Tag to tagName (e.g. "Lane id") and return Value parsed as int.
     /// </summary>
     private static int FindIntValue(Dictionary<string, Dictionary<string, string>> sections, string tagName)
     {

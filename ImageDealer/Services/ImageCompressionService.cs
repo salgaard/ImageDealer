@@ -67,6 +67,7 @@ namespace ImageDealer.Services
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
+                    // Hybrid (System.Drawing + NetVips) for BMP/PNG; Vips for formats it loads natively (e.g. JPEG)
                     using var wrapper = TryLoadHybrid(sourcePath)
                                         ?? TryLoadWithVips(sourcePath);
 

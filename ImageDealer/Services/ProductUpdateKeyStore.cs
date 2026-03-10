@@ -95,6 +95,8 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
     /// <summary>Creates the key store with configuration and logger.</summary>
     public ProductUpdateKeyStore(ImageDealerConfiguration options, ILogger<ProductUpdateKeyStore> logger)
     {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(logger);
         _options = options;
         _logger = logger;
         _pendingKeysPath = Path.Combine(options.BasePath, options.PendingProductUpdatesFileName);
@@ -106,6 +108,7 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
     /// <inheritdoc />
     public async Task AddPendingKeysAsync(IEnumerable<string> keys, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(keys);
         try
         {
             await _pendingFileLock.WaitAsync(ct);
@@ -133,6 +136,7 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
     /// <inheritdoc />
     public async Task RemovePendingKeysAsync(IEnumerable<string> keys, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(keys);
         try
         {
             await _pendingFileLock.WaitAsync(ct);
@@ -168,6 +172,7 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
     /// <inheritdoc />
     public async Task AddFailedKeysAsync(IEnumerable<string> keys, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(keys);
         try
         {
             await _failedFileLock.WaitAsync(ct);
@@ -195,6 +200,7 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
     /// <inheritdoc />
     public async Task RemoveFailedKeysAsync(IEnumerable<string> keys, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(keys);
         try
         {
             await _failedFileLock.WaitAsync(ct);
@@ -230,6 +236,7 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
     /// <inheritdoc />
     public async Task AddDeadLetterKeysAsync(IEnumerable<string> keys, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(keys);
         try
         {
             var keysList = keys.ToList();
@@ -259,6 +266,7 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
     /// <inheritdoc />
     public async Task RemoveDeadLetterKeysAsync(IEnumerable<string> keys, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(keys);
         try
         {
             await _deadLetterFileLock.WaitAsync(ct);
@@ -327,6 +335,7 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
         IEnumerable<string> keys,
         CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(keys);
         var toRetry = new List<string>();
         var toDeadLetter = new List<string>();
 
@@ -345,6 +354,7 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
                 ? _options.ProductUpdateMaxLifetimeAttempts
                 : 20;
 
+            // Classify each key: retry if under maxLifetimeAttempts, else dead-letter for cooldown
             foreach (var key in keys)
             {
                 existing.TryGetValue(key, out var attempts);
@@ -377,6 +387,7 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
     /// <inheritdoc />
     public async Task ResetAttemptsAsync(IEnumerable<string> keys, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(keys);
         try
         {
             await _attemptsFileLock.WaitAsync(ct);
@@ -508,6 +519,7 @@ public sealed class ProductUpdateKeyStore : IProductUpdateKeyStore
         }
     }
 
+    /// <summary>Writes JSON with retry on transient IOException (e.g. file locked); uses exponential backoff between attempts.</summary>
     private static async Task WriteJsonWithRetryAsync(string path, string json, CancellationToken ct, int maxAttempts = 5, int initialDelayMs = 20)
     {
         for (int attempt = 1; attempt <= maxAttempts; attempt++)
