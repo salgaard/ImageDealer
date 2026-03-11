@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -8,10 +9,15 @@ namespace ImageDealer.Helpers
     /// <summary>
     /// Standalone utility to rename images in a folder to match product data (e.g. from Hasura);
     /// invoked via --rename-images and used to generate test image data when needed.
+    /// Produces filenames in the new 6-part format (parseable by NewImageFilenameParser) and .ini sidecars.
     /// </summary>
     public static class ImageDealerRenamer
     {
-        /// <summary>Renames images in the target folder to match product data (date, lane, cavity).</summary>
+        private const string ErrorType = "ok";
+        private const string Id = "0";
+        private const string CameraOrientation = "View";
+
+        /// <summary>Renames images in the target folder to match product data (date, lane, cavity) using new format and .ini sidecars.</summary>
         public static void RenameImages()
         {
             string targetDirectory = @"C:\ImageDealerImages\incoming_saved";
@@ -24,8 +30,10 @@ namespace ImageDealer.Helpers
                 return;
             }
 
+            var imageExtensions = ImageDealerConstants.SupportedImageExtensions;
             var files = new DirectoryInfo(targetDirectory)
                 .GetFiles()
+                .Where(f => imageExtensions.Contains(f.Extension.ToLowerInvariant()))
                 .OrderBy(f => f.CreationTime)
                 .ToList();
 
@@ -40,9 +48,13 @@ namespace ImageDealer.Helpers
                     var file = files[i];
                     var data = products[i];
 
-                    string safeDate = data.DateTime.Replace(":", "_").Replace("+", "p");
+                    if (!TryParseDateTimeToFilenameParts(data.DateTime, out var datePart, out var hourMinSecPart, out var millisecondPart))
+                    {
+                        Console.WriteLine($"Error processing file index {i}: Could not parse DateTime '{data.DateTime}'");
+                        continue;
+                    }
 
-                    string newFileName = $"{safeDate}_{data.LaneId}_{data.CavityId}{file.Extension}";
+                    string newFileName = $"{datePart}_{hourMinSecPart}_{millisecondPart}_{ErrorType}_{Id}_{CameraOrientation}{file.Extension}";
                     string newFullPath = Path.Combine(targetDirectory, newFileName);
 
                     if (File.Exists(newFullPath))
@@ -52,6 +64,7 @@ namespace ImageDealer.Helpers
                     }
 
                     file.MoveTo(newFullPath);
+                    WriteIniSidecar(newFullPath, data.LaneId, data.CavityId);
                     Console.WriteLine($"[{i + 1}/{countToProcess}] Renamed to: {newFileName}");
                 }
                 catch (Exception ex)
@@ -61,6 +74,40 @@ namespace ImageDealer.Helpers
             }
 
             Console.WriteLine("Done.");
+        }
+
+        /// <summary>Parses ISO DateTime string into YYYYMMDD, HHMMSS, and millisecond parts for new filename format.</summary>
+        private static bool TryParseDateTimeToFilenameParts(string dateTimeStr, out string datePart, out string hourMinSecPart, out string millisecondPart)
+        {
+            datePart = string.Empty;
+            hourMinSecPart = string.Empty;
+            millisecondPart = string.Empty;
+
+            if (string.IsNullOrWhiteSpace(dateTimeStr))
+                return false;
+
+            if (!DateTime.TryParse(dateTimeStr, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt))
+                return false;
+
+            datePart = dt.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+            hourMinSecPart = dt.ToString("HHmmss", CultureInfo.InvariantCulture);
+            millisecondPart = dt.ToString("fff", CultureInfo.InvariantCulture);
+            return true;
+        }
+
+        /// <summary>Writes .ini sidecar with Lane and Cavity values (parseable by IniSidecarParser).</summary>
+        private static void WriteIniSidecar(string imageFilePath, string laneId, string cavityId)
+        {
+            var iniPath = Path.Combine(Path.GetDirectoryName(imageFilePath) ?? string.Empty, Path.GetFileNameWithoutExtension(imageFilePath) + ".ini");
+            var content = $@"[Data\ProductInfo\0003]
+Tag = Lane id
+Value = {laneId}
+
+[Data\ProductInfo\0004]
+Tag = Cavity id
+Value = {cavityId}
+";
+            File.WriteAllText(iniPath, content);
         }
 
         private class ProductData

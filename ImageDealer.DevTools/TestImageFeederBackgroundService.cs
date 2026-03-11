@@ -75,6 +75,24 @@ public sealed class TestImageFeederBackgroundService : BackgroundService
                 {
                     var src = sourceFiles[index];
                     index = (index + 1) % sourceFiles.Count;
+
+                    // Copy .ini sidecar first so it exists when FileProcessorService discovers the image.
+                    // Only copy if destination does not exist - avoids overwriting while FileProcessorService has it open.
+                    var iniName = Path.GetFileNameWithoutExtension(src.Name) + ".ini";
+                    var iniSrc = Path.Combine(src.DirectoryName ?? string.Empty, iniName);
+                    var iniDest = Path.Combine(incomingPath, iniName);
+                    if (File.Exists(iniSrc) && !File.Exists(iniDest))
+                    {
+                        try
+                        {
+                            File.Copy(iniSrc, iniDest);
+                        }
+                        catch (IOException)
+                        {
+                            // File may have been created by a prior copy or is in use; skip
+                        }
+                    }
+
                     var destPath = Path.Combine(incomingPath, src.Name);
                     src.CopyTo(destPath, overwrite: true);
                 }

@@ -150,6 +150,10 @@ public sealed class CompressionRetryBackgroundService : BackgroundService
         {
             ct.ThrowIfCancellationRequested();
 
+            // Skip files with unparseable filenames (e.g. old format) - retrying will never succeed
+            if (NewImageFilenameParser.TryParse(file.Name) is null)
+                continue;
+
             RetryEntry? entry = null;
             lock (_lock)
             {
