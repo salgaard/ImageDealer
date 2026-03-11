@@ -45,7 +45,8 @@ public class OrchestratorBackgroundServiceTests
     {
         public bool IsApiReachable { get; set; } = true;
         public DateTimeOffset? LastCheckUtc => DateTimeOffset.UtcNow;
-        public Task WaitForOnlineAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task WaitForOnlineAsync(CancellationToken cancellationToken) =>
+            IsApiReachable ? Task.CompletedTask : Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
     }
 
     private static async Task InvokeRunProcessingLoopAsync(ImageDealerBackgroundService svc, CancellationToken ct)

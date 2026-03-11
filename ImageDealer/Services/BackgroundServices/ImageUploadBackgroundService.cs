@@ -88,7 +88,6 @@ namespace ImageDealer.Services
                 if (!_networkHealth.IsApiReachable)
                 {
                     _logger.LogWarning("API is unreachable — pausing uploads until API is reachable");
-                    await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
                     try
                     {
                         await _networkHealth.WaitForOnlineAsync(stoppingToken);
