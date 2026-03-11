@@ -8,6 +8,7 @@ using ImageDealer.Services.BackgroundServices;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Serilog;
+using Serilog.Settings.Configuration;
 using System.Diagnostics;
 using System.Reflection;
 
@@ -163,11 +164,9 @@ public static partial class Program
             builder.Services.AddSingleton(typeof(Microsoft.Extensions.Hosting.IHostedService), feederType);
         }
 
-        // Serilog file logging (MEL filters by LogLevel; Serilog receives and writes to file)
-        var logPath = Path.Combine(AppContext.BaseDirectory, "logs", "imagedealer-.log");
+        // Serilog file logging (configured from appsettings Serilog section)
         var serilogLogger = new LoggerConfiguration()
-            .MinimumLevel.Debug()
-            .WriteTo.File(logPath, rollingInterval: RollingInterval.Day, retainedFileCountLimit: 14)
+            .ReadFrom.Configuration(builder.Configuration)
             .CreateLogger();
         builder.Logging.AddSerilog(serilogLogger, dispose: true);
 

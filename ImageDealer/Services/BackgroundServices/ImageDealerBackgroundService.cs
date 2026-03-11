@@ -23,6 +23,7 @@ namespace ImageDealer.Services
         private readonly IProcessingController _processingController;
         private readonly IStatusUpdateNotifier _statusNotifier;
         private readonly SemaphoreSlim _signal = new(0, 1);
+        private int _signaled;
         private IFolderWatcher? _folderWatcher;
 
         /// <summary>Creates the background service with file processor and configuration.</summary>
@@ -98,7 +99,10 @@ namespace ImageDealer.Services
                 if (!_processingController.IsAutoEnabled) break;
 
                 if (signalTask.IsCompleted)
+                {
+                    Interlocked.Exchange(ref _signaled, 0);
                     signalTask = _signal.WaitAsync(stoppingToken);
+                }
 
                 var nextBatch = _fileProcessor.GetNextBatch(_options.CompressionBatchSize, _options.IncomingFolder);
                 while (nextBatch.Any() && _processingController.IsAutoEnabled && !stoppingToken.IsCancellationRequested)
@@ -129,17 +133,11 @@ namespace ImageDealer.Services
             _folderWatcher.Start();
         }
 
-        /// <summary>Releases the semaphore to wake the processing loop; ignores SemaphoreFullException when already signaled.</summary>
+        /// <summary>Signals the processing loop to wake; idempotent (safe to call multiple times).</summary>
         private void Signal()
         {
-            try
-            {
+            if (Interlocked.CompareExchange(ref _signaled, 1, 0) == 0)
                 _signal.Release();
-            }
-            catch (SemaphoreFullException ex)
-            {
-                _logger.LogWarning(ex, "SemaphoreFullException on Release — processing loop already signaled");
-            }
         }
 
         /// <summary>Starts the file watcher before running the processing loop.</summary>
@@ -171,7 +169,7 @@ namespace ImageDealer.Services
         }
 
         /// <summary>
-        /// Disposes the folder watcher and semaphore.
+        /// Disposes the folder watcher and signal.
         /// </summary>
         public override void Dispose()
         {

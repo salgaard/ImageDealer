@@ -55,6 +55,12 @@ public sealed class FolderWatcherService : IFolderWatcher
     /// </summary>
     public void Start()
     {
+        CreateAndStartWatcher();
+    }
+
+    /// <summary>Creates and starts a new FileSystemWatcher with the configured path and filters.</summary>
+    private void CreateAndStartWatcher()
+    {
         _watcher = new FileSystemWatcher(_watchPath)
         {
             EnableRaisingEvents = true,
@@ -67,22 +73,26 @@ public sealed class FolderWatcherService : IFolderWatcher
         if (_subscribeToChanged)
             _watcher.Changed += OnFileEvent;
 
-        _watcher.Error += (_, e) =>
-        {
-            _logger.LogError(e.GetException(), "FileSystemWatcher error — attempting restart");
-            try
-            {
-                _watcher!.EnableRaisingEvents = false;
-                _watcher!.EnableRaisingEvents = true;
-                _logger.LogInformation("FileSystemWatcher restarted successfully");
-            }
-            catch (Exception ex)
-            {
-                _logger.LogCritical(ex, "FileSystemWatcher restart failed — falling back to 5-minute polling");
-            }
+        _watcher.Error += OnWatcherError;
+    }
 
-            FilesArrived?.Invoke(this, EventArgs.Empty);
-        };
+    /// <summary>Handles FileSystemWatcher errors by recreating the watcher.</summary>
+    private void OnWatcherError(object sender, ErrorEventArgs e)
+    {
+        _logger.LogError(e.GetException(), "FileSystemWatcher error — recreating watcher");
+        try
+        {
+            _watcher?.Dispose();
+            _watcher = null;
+            CreateAndStartWatcher();
+            _logger.LogInformation("FileSystemWatcher recreated successfully");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogCritical(ex, "FileSystemWatcher recreation failed — falling back to 5-minute polling");
+        }
+
+        FilesArrived?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>Handles FileSystemWatcher events and raises FilesArrived to notify subscribers.</summary>

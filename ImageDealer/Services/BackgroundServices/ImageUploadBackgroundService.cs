@@ -24,6 +24,7 @@ namespace ImageDealer.Services
         private readonly IStatusUpdateNotifier _statusNotifier;
         private readonly INetworkHealthService _networkHealth;
         private readonly SemaphoreSlim _signal = new(0, 1);
+        private int _signaled;
         private IFolderWatcher? _folderWatcher;
 
         /// <summary>Creates the upload background service with file processor and configuration.</summary>
@@ -87,6 +88,7 @@ namespace ImageDealer.Services
                 if (!_networkHealth.IsApiReachable)
                 {
                     _logger.LogWarning("API is unreachable — pausing uploads until API is reachable");
+                    await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
                     try
                     {
                         await _networkHealth.WaitForOnlineAsync(stoppingToken);
@@ -116,7 +118,10 @@ namespace ImageDealer.Services
                 if (!_processingController.IsAutoEnabled) break;
 
                 if (signalTask.IsCompleted)
+                {
+                    Interlocked.Exchange(ref _signaled, 0);
                     signalTask = _signal.WaitAsync(stoppingToken);
+                }
 
                 var nextBatch = _fileProcessor.GetNextBatch(_options.UploadBatchSize, _options.UploadableFolder);
                 while (nextBatch.Any() && _processingController.IsAutoEnabled && !stoppingToken.IsCancellationRequested)
@@ -151,18 +156,12 @@ namespace ImageDealer.Services
         }
 
         /// <summary>
-        /// Releases the semaphore to wake the upload loop; ignores SemaphoreFullException.
+        /// Signals the upload loop to wake; idempotent (safe to call multiple times).
         /// </summary>
         private void Signal()
         {
-            try
-            {
+            if (Interlocked.CompareExchange(ref _signaled, 1, 0) == 0)
                 _signal.Release();
-            }
-            catch (SemaphoreFullException ex)
-            {
-                _logger.LogWarning(ex, "SemaphoreFullException on Release — upload loop already signaled");
-            }
         }
 
         /// <summary>Starts the uploadable folder watcher before running the upload loop.</summary>
@@ -194,7 +193,7 @@ namespace ImageDealer.Services
         }
 
         /// <summary>
-        /// Disposes the folder watcher and semaphore.
+        /// Disposes the folder watcher and signal.
         /// </summary>
         public override void Dispose()
         {
