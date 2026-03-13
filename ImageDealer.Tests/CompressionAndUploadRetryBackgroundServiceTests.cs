@@ -46,8 +46,8 @@ public class CompressionAndUploadRetryBackgroundServiceTests
         Directory.CreateDirectory(failedPath);
         Directory.CreateDirectory(incomingPath);
 
-        var img1 = Path.Combine(failedPath, "a.jpg");
-        var img2 = Path.Combine(failedPath, "b.png");
+        var img1 = Path.Combine(failedPath, "20260310_123456_789_ok_0_front.jpg");
+        var img2 = Path.Combine(failedPath, "20260310_123457_000_ok_0_back.png");
         var txt = Path.Combine(failedPath, "note.txt");
 
         await File.WriteAllTextAsync(img1, "x");
@@ -64,14 +64,14 @@ public class CompressionAndUploadRetryBackgroundServiceTests
 
         Assert.False(File.Exists(img1));
         Assert.False(File.Exists(img2));
-        Assert.True(File.Exists(Path.Combine(incomingPath, "a.jpg")));
-        Assert.True(File.Exists(Path.Combine(incomingPath, "b.png")));
+        Assert.True(File.Exists(Path.Combine(incomingPath, "20260310_123456_789_ok_0_front.jpg")));
+        Assert.True(File.Exists(Path.Combine(incomingPath, "20260310_123457_000_ok_0_back.png")));
 
         Assert.True(File.Exists(Path.Combine(basePath, options.CompressionRetryMetadataFileName)));
         var json = await File.ReadAllTextAsync(Path.Combine(basePath, options.CompressionRetryMetadataFileName));
         var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         var parsed = JsonSerializer.Deserialize<Dictionary<string, RetryEntry>>(json, jsonOptions) ?? new();
-        Assert.True(parsed.TryGetValue("a.jpg", out var aEntry));
+        Assert.True(parsed.TryGetValue("20260310_123456_789_ok_0_front.jpg", out var aEntry));
         Assert.True(aEntry.Attempts >= 1);
     }
 
@@ -126,14 +126,14 @@ public class CompressionAndUploadRetryBackgroundServiceTests
         Directory.CreateDirectory(failedPath);
         Directory.CreateDirectory(incomingPath);
 
-        var img = Path.Combine(failedPath, "cooldown.jpg");
+        var img = Path.Combine(failedPath, "20260310_120000_000_ok_0_front.jpg");
         await File.WriteAllTextAsync(img, "x");
 
         var metadataPath = Path.Combine(basePath, options.CompressionRetryMetadataFileName);
         var oldTime = DateTime.UtcNow.AddSeconds(-options.CompressionRetryCooldownSeconds - 1);
         var existing = new Dictionary<string, RetryEntry>
         {
-            ["cooldown.jpg"] = new RetryEntry(3, oldTime)
+            ["20260310_120000_000_ok_0_front.jpg"] = new RetryEntry(3, oldTime)
         };
         var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         await File.WriteAllTextAsync(metadataPath, JsonSerializer.Serialize(existing, jsonOptions));
@@ -151,7 +151,7 @@ public class CompressionAndUploadRetryBackgroundServiceTests
         await (Task)retryMethod.Invoke(service, new object[] { CancellationToken.None })!;
 
         Assert.False(File.Exists(img));
-        Assert.True(File.Exists(Path.Combine(incomingPath, "cooldown.jpg")));
+        Assert.True(File.Exists(Path.Combine(incomingPath, "20260310_120000_000_ok_0_front.jpg")));
     }
 
     [Fact]
@@ -166,7 +166,7 @@ public class CompressionAndUploadRetryBackgroundServiceTests
         Directory.CreateDirectory(failedPath);
         Directory.CreateDirectory(incomingPath);
 
-        var img = Path.Combine(failedPath, "corrupt-meta.jpg");
+        var img = Path.Combine(failedPath, "20260310_123000_000_ok_0_front.jpg");
         await File.WriteAllTextAsync(img, "x");
 
         var metadataPath = Path.Combine(basePath, options.CompressionRetryMetadataFileName);
@@ -185,7 +185,7 @@ public class CompressionAndUploadRetryBackgroundServiceTests
         await (Task)retryMethod.Invoke(service, new object[] { CancellationToken.None })!;
 
         Assert.False(File.Exists(img));
-        Assert.True(File.Exists(Path.Combine(incomingPath, "corrupt-meta.jpg")));
+        Assert.True(File.Exists(Path.Combine(incomingPath, "20260310_123000_000_ok_0_front.jpg")));
     }
 
     [Fact]
@@ -200,11 +200,11 @@ public class CompressionAndUploadRetryBackgroundServiceTests
         Directory.CreateDirectory(failedPath);
         Directory.CreateDirectory(incomingPath);
 
-        var img = Path.Combine(failedPath, "legacy.jpg");
+        var img = Path.Combine(failedPath, "20260310_124000_000_ok_0_front.jpg");
         await File.WriteAllTextAsync(img, "x");
 
         var metadataPath = Path.Combine(basePath, options.CompressionRetryMetadataFileName);
-        await File.WriteAllTextAsync(metadataPath, """{"legacy.jpg": 1}""");
+        await File.WriteAllTextAsync(metadataPath, """{"20260310_124000_000_ok_0_front.jpg": 1}""");
 
         var service = CreateCompressionService(options);
 
@@ -219,7 +219,7 @@ public class CompressionAndUploadRetryBackgroundServiceTests
         await (Task)retryMethod.Invoke(service, new object[] { CancellationToken.None })!;
 
         Assert.False(File.Exists(img));
-        Assert.True(File.Exists(Path.Combine(incomingPath, "legacy.jpg")));
+        Assert.True(File.Exists(Path.Combine(incomingPath, "20260310_124000_000_ok_0_front.jpg")));
         var json = await File.ReadAllTextAsync(metadataPath);
         Assert.Contains("attempts", json);
         Assert.Contains("lastRetryUtc", json);
