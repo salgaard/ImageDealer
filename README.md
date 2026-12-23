@@ -130,8 +130,8 @@ The system operates against two cloud environments. The backend services (Keyclo
 
 | Environment | Keycloak | ImageDealer API | Config File |
 |-------------|----------|--------|-------------|
-| **Preview** (testing) | `preview.auth.pi.trivision.io` | `preview.apiv2.pi.trivision.io` | `appsettings.Preview.json` |
-| **Production** | `auth.pi.trivision.io` | `apiv2.pi.trivision.io` | `appsettings.Production.json` |
+| **Preview** (testing) | `preview.auth.example.com` | `preview.api.example.com` | `appsettings.Preview.json` |
+| **Production** | `auth.example.com` | `api.example.com` | `appsettings.Production.json` |
 
 The ImageDealer service itself runs on the customer's vision computer (on-premise Windows machine), not in the cloud. It connects outbound to the appropriate cloud environment based on which configuration is active.
 
@@ -254,7 +254,7 @@ Detailed step-by-step instructions are in the project-specific READMEs:
 
 1. **Publish** the service (and optionally the UI) with the correct environment configuration
 2. **Copy** the publish output to the target machine (`C:\TriVision\ImageDealer\Service\`)
-3. **Create** `keycloak_secrets.txt` with production credentials on the target machine
+3. **Create** the credentials file set in `KeycloakSecretsFilePath` on the target machine
 4. **Run** `deploy_script.ps1` as Administrator to install the .NET runtime, register, and start the Windows Service
 5. **Verify** the service is running: `Get-Service ImageDealer`
 
@@ -264,8 +264,8 @@ The active environment is determined by the `DOTNET_ENVIRONMENT` environment var
 
 | Environment Variable | Config File Used | Endpoints |
 |---------------------|-----------------|-----------|
-| `Preview` | `appsettings.Preview.json` | `preview.*.pi.trivision.io` |
-| `Production` | `appsettings.Production.json` | `*.pi.trivision.io` |
+| `Preview` | `appsettings.Preview.json` | `preview.*.example.com` |
+| `Production` | `appsettings.Production.json` | `*.example.com` |
 
 ---
 
@@ -349,7 +349,7 @@ For benchmarks and performance logging, run `ImageDealer.exe --benchmark-compres
 
 | Setting | Description | Default |
 |---------|-------------|---------|
-| `KeycloakSecretsFilePath` | Path to file containing `username:` and `password:` lines for Keycloak service account (relative to application directory) | `../keycloak_secrets.txt` |
+| `KeycloakSecretsFilePath` | Path to file containing `username:` and `password:` lines for Keycloak service account (relative to application directory) | Set per environment |
 
 #### `Api`
 
