@@ -26,8 +26,8 @@ The service connects to cloud backend services that run on EC2 instances. Which 
 
 | Environment           | Keycloak                       | ImageDealer API                 | Config File                    |
 | --------------------- | ------------------------------ | ------------------------------- | ------------------------------ |
-| **Preview** (testing) | `preview.auth.pi.trivision.io` | `preview.apiv2.pi.trivision.io` | `appsettings.Preview.json`     |
-| **Production**        | `auth.pi.trivision.io`         | `apiv2.pi.trivision.io`         | `appsettings.Production.json`  |
+| **Preview** (testing) | `preview.auth.example.com`     | `preview.api.example.com`       | `appsettings.Preview.json`     |
+| **Production**        | `auth.example.com`             | `api.example.com`               | `appsettings.Production.json`  |
 | **Development**       | localhost (containers)         | localhost (containers)          | `appsettings.Development.json` |
 
 
@@ -66,7 +66,7 @@ The project is configured for **single-file, self-contained** publishing targeti
 
 - Copy the **contents** of the `publish` folder to: `C:\TriVision\ImageDealer\Service\`
 - Copy `**deploy_script.ps1`** from the `scripts` folder to the target machine
-- Create `**keycloak_secrets.txt**` in `C:\TriVision\ImageDealer\` with credentials for the target environment:
+- Create the credentials file set in `KeycloakSecretsFilePath`, with credentials for the target environment:
 
 ```
 username: <keycloak username>
@@ -76,7 +76,7 @@ password: <keycloak password>
 ### 2. Verify Directory Structure
 
 - **Service Executable**: `C:\TriVision\ImageDealer\Service\ImageDealer.exe`
-- **Keycloak Secrets**: `C:\TriVision\ImageDealer\keycloak_secrets.txt`
+- **Keycloak credentials**: the file set in `KeycloakSecretsFilePath`
 - **Deployment Script**: Located anywhere accessible on the target machine
 
 ### 3. Run the Deployment Script
@@ -354,7 +354,7 @@ The service reads from `appsettings.json` with environment overrides (`appsettin
 
 | Setting                   | Description                                                                                                                | Default                   |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| `KeycloakSecretsFilePath` | Path to file containing `username:` and `password:` lines for Keycloak service account (relative to application directory) | `../keycloak_secrets.txt` |
+| `KeycloakSecretsFilePath` | Path to file containing `username:` and `password:` lines for Keycloak service account (relative to application directory) | Set per environment |
 
 
 ### `Api` Section
@@ -384,7 +384,6 @@ The **ImageDealerUI** is a separate, optional WPF application. If needed, publis
 
 ```text
 C:\TriVision\ImageDealer\
-├── keycloak_secrets.txt
 ├── Service\              <-- ImageDealer Windows Service
 ├── UI\                   <-- ImageDealerUI (optional)
 └── Images\               <-- BasePath
